@@ -34,6 +34,11 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Run skills and Worker tests
+        run: |
+          node --test backend/tests/skills.test.js
+          node --test backend/tests/worker.test.js
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
