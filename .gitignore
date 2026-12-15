@@ -1,0 +1,26 @@
+# Ambiente e dependencias
+node_modules/
+frontend/dist/
+frontend/node_modules/
+.env
+.dev.vars
+.wrangler/
+**/.venv/
+**/__pycache__/
+*.pyc
+
+# Dados locais do PostgreSQL, backups e logs
+banco/pg_data/
+banco/pg.log
+backups/
+git-proprio/
+*.tar.gz
+*.enc
+
+# Arquivos temporarios e originais grandes
+*.log
+.DS_Store
+*.rtf
+preview_site.png
+tmp_test_comandos.py
+patch-antigravity.ts
