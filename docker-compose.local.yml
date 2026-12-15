@@ -1,0 +1,41 @@
+version: '3.9'
+services:
+  infoy-postgres:
+    image: postgres:18
+    container_name: infoy-postgres-local
+    environment:
+      POSTGRES_USER: ${PGUSER:-infoy}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-infoy123}
+      POSTGRES_DB: ${PGDATABASE:-infoy_db}
+    ports:
+      - "43153:5432"
+    volumes:
+      - ./banco/pg_docker:/var/lib/postgresql/data
+      - ./banco/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    restart: unless-stopped
+
+  infoy-qdrant:
+    image: qdrant/qdrant:latest
+    container_name: infoy-qdrant-local
+    ports:
+      - "43169:6333"
+    volumes:
+      - ./banco/qdrant:/qdrant/storage
+    restart: unless-stopped
+
+  infoy-backend:
+    build:
+      context: ./backend
+    container_name: infoy-backend-python
+    ports:
+      - "43129:43129"
+    env_file:
+      - ./.env
+    environment:
+      DATABASE_URL: postgresql://infoy:infoy123@infoy-postgres:5432/infoy_db
+    volumes:
+      - ./git-proprio:/app/git-proprio
+      - ./backups:/app/backups
+    depends_on:
+      - infoy-postgres
+    restart: unless-stopped
