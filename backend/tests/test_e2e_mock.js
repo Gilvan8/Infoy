@@ -9,50 +9,8 @@
 
 const crypto = require('crypto');
 
-// Base de dados em memória
-const dbUsuarios = new Map();
-const dbProjetos = new Map();
-const dbVersoes = new Map();
-const dbMemorias = new Map();
-const dbTransacoes = new Map();
-const dbAfiliados = new Map();
-const dbMarketplace = new Map();
-const dbTickets = new Map();
-const dbAuditoria = new Map();
-const dbAutomacao = new Map();
-
-// KV em memória (curta memória)
 const kvCurta = new Map();
-
-// Rate limiter em memória
 const rateLimitUser = new Map();
-const rateLimitIp = new Map();
-
-function sha256Hex(texto) {
-  const crypto = require('crypto');
-  if (crypto && crypto.createHash) {
-    return crypto.createHash('sha256').update(texto).digest('hex');
-  }
-  // Fallback simples
-  return Buffer.from(texto).toString('base64');
-}
-
-function aleatorioHex(n = 16) {
-  return Math.random().toString(16).padStart(n, '0').toUpperCase();
-}
-
-// ============================================================
-// MOCK: Especialidades
-// ============================================================
-const ESPECIALIDADES = {
-  total_areas: 16,
-  total_profissoes: 160,
-  areas: []
-};
-
-// ============================================================
-// MOCK: Funções do Worker (sem bindings Cloudflare)
-// ============================================================
 
 async function gerarHashSenha(senha) {
   const salt = crypto.randomBytes(16);
@@ -130,10 +88,7 @@ async function testarToken() {
     const usuario = { id: 1, nome: 'Teste' };
     const env = { JWT_SECRET: 'teste-secret' };
     const token = await criarTokenCookie(usuario, env);
-    assert(token && token.split('.').length === 3, `token tem 3 partes (obtido: ${!!token})`);
-    // testa extração
-    const partes = token.split('.');
-    assert(partes.length === 3, '3 partes no JWT');
+    assert(token && token.split('.').length === 3, 'token tem 3 partes');
     console.log('   Token criado com sucesso');
   } catch (e) { failed++; console.log(`✗ erro: ${e.message}`); }
 }

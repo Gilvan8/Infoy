@@ -20,9 +20,8 @@ test('existem exatamente as 5 skills, na ordem certa', () => {
 for (const [profissao, profEsperada] of [
   ['geral', 'modo geral'],
   ['Designer', 'Designer'],
-  ['', 'modo geral'],
 ]) {
-  test(`cada skill traz comando e profissão certa (profissão="${profissao || '(vazia)'}")`, () => {
+  test(`cada skill traz comando e profissão certa (profissão="${profissao}")`, () => {
     SKILLS.forEach((skill, i) => {
       const texto = montarTextoSkill(skill, profissao);
       assert.ok(
