@@ -7,6 +7,8 @@
 // MOCKS: simula D1, KV e IA em memória
 // ============================================================
 
+const crypto = require('crypto');
+
 // Base de dados em memória
 const dbUsuarios = new Map();
 const dbProjetos = new Map();
@@ -53,10 +55,9 @@ const ESPECIALIDADES = {
 // ============================================================
 
 async function gerarHashSenha(senha) {
-  const crypto = require('crypto');
-  const salt = crypto.randomBytes(16).toString('base64');
-  const chave = crypto.createHash('pbkdf2').update(senha).digest('base64');
-  return `pbkdf2$100000$${salt}$${chave}`;
+  const salt = crypto.randomBytes(16);
+  const chave = crypto.pbkdf2Sync(senha, salt, 100000, 32, 'sha256');
+  return `pbkdf2$100000$${salt.toString('base64')}$${chave.toString('base64')}`;
 }
 
 async function conferirSenha(senha, armazenada) {
@@ -65,10 +66,10 @@ async function conferirSenha(senha, armazenada) {
     if (partes.length !== 4 || partes[0] !== 'pbkdf2') return false;
     const salt = Buffer.from(partes[2], 'base64');
     const esperado = Buffer.from(partes[3], 'base64');
-    const chave = crypto.createHash('pbkdf2').update(senha, 'utf8').update(salt).digest('base64');
-    if (Buffer.from(esperado).length !== Buffer.from(chave).length) return false;
+    const chave = crypto.pbkdf2Sync(senha, salt, Number(partes[1]) || 100000, esperado.length, 'sha256');
+    if (chave.length !== esperado.length) return false;
     let dif = 0;
-    for (let i = 0; i < Buffer.from(esperado).length; i++) dif |= Buffer.from(esperado)[i] ^ Buffer.from(chave)[i];
+    for (let i = 0; i < esperado.length; i++) dif |= chave[i] ^ esperado[i];
     return dif === 0;
   } catch { return false; }
 }
@@ -77,8 +78,12 @@ function segredoJwt(env) {
   return env?.JWT_SECRET || 'teste-secret';
 }
 
+function paraB64url(texto) {
+  return Buffer.from(texto).toString('base64').split('+').join('-').split('/').join('_').split('=').join('');
+}
+
 function jsonParaB64url(obj) {
-  return Buffer.from(JSON.stringify(obj)).toString('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  return paraB64url(JSON.stringify(obj));
 }
 
 async function criarTokenCookie(usuario, env) {
@@ -87,7 +92,7 @@ async function criarTokenCookie(usuario, env) {
   const header = jsonParaB64url({ alg: 'HS256', typ: 'JWT' });
   const payload = jsonParaB64url({ sub: String(usuario.id), iat: agora, exp: expire });
   const segredo = segredoJwt(env);
-  const assinatura = crypto.createHmac('sha256', segredo).update(`${header}.${payload}`).digest('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  const assinatura = paraB64url(crypto.createHmac('sha256', segredo).update(`${header}.${payload}`).digest('base64'));
   return `${header}.${payload}.${assinatura}`;
 }
 
