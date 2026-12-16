@@ -52,12 +52,12 @@ function criarTokenCookie(usuario) {
   const agora = Math.floor(Date.now() / 1000);
   const expire = agora + 60 * 60 * 24 * 7; // 7 dias
   const headerB64 = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64')
-    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const payloadB64 = Buffer.from(JSON.stringify({ sub: String(usuario.id), iat: agora, exp: expire })).toString('base64')
-    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const assinaturaB64 = crypto.createHmac('sha256', JWT_SECRET)
     .update(`${headerB64}.${payloadB64}`).digest('base64')
-    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `${headerB64}.${payloadB64}.${assinaturaB64}`;
 }
 
@@ -199,7 +199,7 @@ app.get('/auth/me', (req, res) => {
     // Verificar assinatura
     const expectedSig = crypto.createHmac('sha256', JWT_SECRET)
       .update(`${partes[0]}.${partes[1]}`).digest('base64')
-      .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     const obtidaSig = partes[2];
     if (expectedSig !== obtidaSig) {
       return res.status(401).json({ ok: false, erro: 'Token inválido.' });
