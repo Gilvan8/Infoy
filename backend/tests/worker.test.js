@@ -218,12 +218,32 @@ test('token adulterado é rejeitado (401) em GET /api/projetos', async () => {
   assert.equal(res.status, 401);
 });
 
-test('usuário indicado paga comissão de 20 BVC ao indicador', async () => {
+test('usuário indicado paga comissão de 20 BVC ao indicador na primeira criação', async () => {
   const { env, db } = criarAmbiente();
   const primeiro = await cadastrarEEntrar(env, 'indicador@teste.local');
   const codigo = primeiro.dados.usuario.codigo_afiliado;
-  await cadastrarEEntrar(env, 'indicado@teste.local', { ref: codigo });
-  const row = db.prepare('SELECT saldo_bvc FROM usuarios WHERE email = ?').get('indicador@teste.local');
+  const indicado = await cadastrarEEntrar(env, 'indicado@teste.local', { ref: codigo });
+  let row = db.prepare('SELECT saldo_bvc FROM usuarios WHERE email = ?').get('indicador@teste.local');
+  assert.equal(Number(row.saldo_bvc), 100);
+  const w = await modulo();
+  const res = await w.fetch(requisicao('/api/criar', {
+    metodo: 'POST',
+    cookie: indicado.cookie,
+    corpo: { pedido: 'crie um site simples' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  row = db.prepare('SELECT saldo_bvc FROM usuarios WHERE email = ?').get('indicador@teste.local');
+  assert.equal(Number(row.saldo_bvc), 120);
+  const rowIndicado = db.prepare('SELECT saldo_bvc FROM usuarios WHERE email = ?').get('indicado@teste.local');
+  assert.equal(Number(rowIndicado.saldo_bvc), 100);
+  // Segunda criação não paga a comissão de novo
+  const res2 = await w.fetch(requisicao('/api/criar', {
+    metodo: 'POST',
+    cookie: indicado.cookie,
+    corpo: { pedido: 'crie outro site simples' },
+  }), env, {});
+  assert.equal(res2.status, 200);
+  row = db.prepare('SELECT saldo_bvc FROM usuarios WHERE email = ?').get('indicador@teste.local');
   assert.equal(Number(row.saldo_bvc), 120);
 });
 

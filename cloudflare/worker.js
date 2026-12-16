@@ -344,12 +344,10 @@ async function handleCadastrar(request, env) {
 }
 
 // Disparar bônus e comissão apenas na primeira criação de projeto via IA
-async function dispararBonusPrimeiraCriacao(env, userId, nome, indicador) {
+async function dispararBonusPrimeiraCriacao(env, userId, carteira, indicador) {
   const chaveBonus = `bonus_adiado:${userId}`;
-  const jaTinhaBonus = parseJson(await env.MEMORIA_CURTA.get(chaveBonus), []) || false;
+  const jaTinhaBonus = parseJson(await env.MEMORIA_CURTA.get(chaveBonus), false) === true;
   if (jaTinhaBonus) return;
-  // Adicionar 100 BVC ao saldo do usuário
-  await env.DB.prepare('UPDATE usuarios SET saldo_bvc = saldo_bvc + 100 WHERE id = ?').bind(userId).run();
   // Registrar transacao de bonus no D1
   const agora = iso();
   await env.DB.prepare(
@@ -357,10 +355,10 @@ async function dispararBonusPrimeiraCriacao(env, userId, nome, indicador) {
   ).bind(userId, 'bonus_cadastro', 100, 'Bônus de boas-vindas INfoY IA (postergado)', '0x' + aleatorioHex(12), agora).run();
   // Pagar comissão para indicador se existir
   if (indicador) {
-    await pagarComissao(env, indicador, '', 'cadastro', 20, 1, `Indicou (postergado)`);
+    await pagarComissao(env, indicador, carteira, 'cadastro', 20, 1, `Indicou (postergado)`);
     const ind = await env.DB.prepare('SELECT indicado_por FROM usuarios WHERE carteira = ?').bind(indicador).first();
     if (ind && ind.indicado_por) {
-      await pagarComissao(env, ind.indicado_por, '', 'cadastro_nivel2', 5, 2, `Indicação indireta (postergada)`);
+      await pagarComissao(env, ind.indicado_por, carteira, 'cadastro_nivel2', 5, 2, `Indicação indireta (postergada)`);
     }
   }
   // Marcar que bonus ja foi dado para evitar repetir
@@ -793,7 +791,7 @@ async function finalizarCriacao(env, user, body, resposta) {
     try {
       projetoId = await garantirProjeto(env, user, projetoId, pedido);
   // Disparar bônus de boas-vindas apenas na primeira criação de projeto
-  await dispararBonusPrimeiraCriacao(env, user.id, user.nome, user.indicado_por);
+  await dispararBonusPrimeiraCriacao(env, user.id, user.carteira, user.indicado_por);
       versao = await salvarVersao(env, {
         projetoId,
         usuarioId: user.id,
