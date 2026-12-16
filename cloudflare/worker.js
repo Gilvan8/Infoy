@@ -336,23 +336,35 @@ async function handleCadastrar(request, env) {
     .run();
   const id = res.meta.last_row_id;
 
-  await env.DB.prepare('INSERT INTO transacoes_bvc (usuario_id, tipo, valor_bvc, descricao, tx_hash, criado_em) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, 'bonus_cadastro', 100, 'Bônus de boas-vindas INfoY IA', '0x' + aleatorioHex(12), agora)
-    .run();
-
-  if (indicador) {
-    await pagarComissao(env, indicador, carteira, 'cadastro', 20, 1, `Indicou ${nome}`);
-    const ind = await env.DB.prepare('SELECT indicado_por FROM usuarios WHERE carteira = ?').bind(indicador).first();
-    if (ind && ind.indicado_por) {
-      await pagarComissao(env, ind.indicado_por, carteira, 'cadastro_nivel2', 5, 2, `Indicação indireta de ${nome}`);
-    }
-  }
-
   const row = await env.DB.prepare('SELECT * FROM usuarios WHERE id = ?').bind(id).first();
   const tokenCookie = await criarTokenCookie(row, env);
   const response = json({ ok: true, usuario: usuarioPublico(row) });
   response.headers.set('Set-Cookie', `infoy_token=${tokenCookie}; HttpOnly; Secure; SameSite=Lax; Path=/`);
   return response;
+}
+
+// Disparar bônus e comissão apenas na primeira criação de projeto via IA
+async function dispararBonusPrimeiraCriacao(env, userId, nome, indicador) {
+  const chaveBonus = `bonus_adiado:${userId}`;
+  const jaTinhaBonus = parseJson(await env.MEMORIA_CURTA.get(chaveBonus), []) || false;
+  if (jaTinhaBonus) return;
+  // Adicionar 100 BVC ao saldo do usuário
+  await env.DB.prepare('UPDATE usuarios SET saldo_bvc = saldo_bvc + 100 WHERE id = ?').bind(userId).run();
+  // Registrar transacao de bonus no D1
+  const agora = iso();
+  await env.DB.prepare(
+    'INSERT INTO transacoes_bvc (usuario_id, tipo, valor_bvc, descricao, tx_hash, criado_em) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(userId, 'bonus_cadastro', 100, 'Bônus de boas-vindas INfoY IA (postergado)', '0x' + aleatorioHex(12), agora).run();
+  // Pagar comissão para indicador se existir
+  if (indicador) {
+    await pagarComissao(env, indicador, '', 'cadastro', 20, 1, `Indicou (postergado)`);
+    const ind = await env.DB.prepare('SELECT indicado_por FROM usuarios WHERE carteira = ?').bind(indicador).first();
+    if (ind && ind.indicado_por) {
+      await pagarComissao(env, ind.indicado_por, '', 'cadastro_nivel2', 5, 2, `Indicação indireta (postergada)`);
+    }
+  }
+  // Marcar que bonus ja foi dado para evitar repetir
+  await env.MEMORIA_CURTA.put(chaveBonus, JSON.stringify(true));
 }
 
 async function handleLogin(request, env) {
@@ -780,6 +792,8 @@ async function finalizarCriacao(env, user, body, resposta) {
   if (codigo && !naoSalvar) {
     try {
       projetoId = await garantirProjeto(env, user, projetoId, pedido);
+  // Disparar bônus de boas-vindas apenas na primeira criação de projeto
+  await dispararBonusPrimeiraCriacao(env, user.id, user.nome, user.indicado_por);
       versao = await salvarVersao(env, {
         projetoId,
         usuarioId: user.id,
