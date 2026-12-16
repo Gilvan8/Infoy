@@ -3,6 +3,7 @@ import { apiFetch, apiStream } from './api';
 import { SKILLS, montarTextoSkill } from './skills';
 import { gerarCodigoOffline } from './offlineTemplates';
 import AuthScreen from './components/AuthScreen';
+import PromptPage from './components/PromptPage';
 const EvolucaoAdminTab = React.lazy(() => import('./components/EvolucaoAdminTab'));
 const GitTimelineTab = React.lazy(() => import('./components/GitTimelineTab'));
 const MarketplaceAfiliadoTab = React.lazy(() => import('./components/MarketplaceAfiliadoTab'));
@@ -26,7 +27,7 @@ const DOCS_AGENTES = [
   ['💻 Agente Coder', 'Gera sites, jogos HTML5, APIs e edita seu código em tempo real no Preview.'],
   ['🎨 Agente Artista', 'Analisa imagens/prints enviados (Visão) e cria direção visual e capas.'],
   ['🎵 Agente Músico', 'Cria letras, ritmo, jingles e estrutura sonora Web Audio API.'],
-  ['🔍 Agente Pesquisador', 'Consulta fontes reais na web (Wikipédia / DuckDuckGo) sem inventar fatos.'],
+  ['🔍 Agente Pesquisador', 'Consulta fontes reais na web (Wikipédia, DuckDuckGo, OpenAlex, arXiv e Stack Overflow) sem inventar fatos.'],
   ['🧪 Agente Testador', 'Valida o código gerado e aplica o Selo de Qualidade INfoY.'],
   ['💾 Agente Git Próprio', 'Salva versões automáticas por data, hora, modificação e função.'],
   ['🧠 Agente Memória', 'Organiza Memória Curta, Média, Longa (compressão) e Regras LGPD.'],
@@ -55,7 +56,7 @@ export default function App() {
     if (salvo) return salvo;
     return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
   });
-  const [aba, setAba] = useState('estudio');
+  const [aba, setAba] = useState('prompt');
   const [areas, setAreas] = useState([]);
   const [profissao, setProfissao] = useState(() => {
     const salvo = localStorage.getItem('infoy_profissao');
@@ -111,7 +112,7 @@ export default function App() {
   }
 
   function abrirAba(id) {
-    if (id !== 'estudio' && id !== 'docs' && exigirLogin()) return;
+    if (id !== 'estudio' && id !== 'docs' && id !== 'prompt' && exigirLogin()) return;
     setAba(id);
   }
 
@@ -123,7 +124,7 @@ export default function App() {
     setPedido('');
     setImagensAnexas([]);
     setMensagens(MENSAGEM_INICIAL);
-    setAba('estudio');
+    setAba('prompt');
   }
 
   async function carregarPerfil() {
@@ -170,7 +171,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         pedidoInputRef.current?.focus();
-        setAba('estudio');
+        setAba('prompt');
         return;
       }
       if (e.key === '/' && !digitando) {
@@ -710,6 +711,7 @@ export default function App() {
 
         <nav style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {[
+            ['prompt', '🎯 Prompt'],
             ['estudio', '🧠 Estúdio'],
             ['evolucao', '📊 Evolução & Admin'],
             ['git', '💾 Git Próprio'],
@@ -768,6 +770,32 @@ export default function App() {
       )}
 
       <main style={{ flex: 1, padding: 16, maxWidth: 1440, width: '100%', margin: '0 auto' }}>
+        {aba === 'prompt' && (
+          <PromptPage
+            mensagens={mensagens}
+            statusStream={statusStream}
+            agentes={agentes}
+            enviando={enviando}
+            progressoSegundos={progressoSegundos}
+            progressoTokens={progressoTokens}
+            codigoAtual={codigoAtual}
+            statusVoz={statusVoz}
+            ouvindo={ouvindo}
+            pedido={pedido}
+            setPedido={setPedido}
+            imagensAnexas={imagensAnexas}
+            setImagensAnexas={setImagensAnexas}
+            pedidoInputRef={pedidoInputRef}
+            fileInputRef={fileInputRef}
+            onEnviar={() => enviarPedido()}
+            onParar={() => abortControllerRef.current?.abort()}
+            onMicrofone={alternarMicrofone}
+            onAoColar={aoColar}
+            onArquivo={lerArquivoMidia}
+            onBaixar={baixarHtml}
+          />
+        )}
+
         {aba === 'estudio' && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 16 }}>
             <div className="glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
