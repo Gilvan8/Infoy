@@ -59,12 +59,16 @@ export default function EvolucaoAdminTab() {
           )}
         </div>
 
-        {hovered && (
-          <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 12, background: 'var(--painel-2)', border: '1px solid var(--orange)', fontSize: 13 }}>
-            <b>{hovered.nome}</b> — Base pronta: <b style={{ color: 'var(--green)' }}>{hovered.base}%</b> • Avançou agora: <b style={{ color: 'var(--aviso)' }}>+{hovered.avanco}%</b> • Total: <b>{hovered.base + hovered.avanco}%</b>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>{hovered.detalhe}</div>
-          </div>
-        )}
+        <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 12, background: 'var(--painel-2)', border: `1px solid ${hovered ? 'var(--orange)' : 'var(--border)'}`, fontSize: 13, minHeight: 58 }}>
+          {hovered ? (
+            <>
+              <b>{hovered.nome}</b> — Base pronta: <b style={{ color: 'var(--green)' }}>{hovered.base}%</b> • Avançou agora: <b style={{ color: 'var(--aviso)' }}>+{hovered.avanco}%</b> • Total: <b>{hovered.base + hovered.avanco}%</b>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>{hovered.detalhe}</div>
+            </>
+          ) : (
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Passe o mouse sobre uma camada para ver base pronta, avanço e total.</div>
+          )}
+        </div>
 
         <div style={{ display: 'grid', gap: 12 }}>
           {(evolucao?.camadas || []).map((c, idx) => {
@@ -91,9 +95,8 @@ export default function EvolucaoAdminTab() {
                       style={{
                         width: `${Math.min(100 - c.base, c.avanco)}%`,
                         background: cor,
-                        opacity: 0.48,
-                        boxShadow: `0 0 10px ${cor}`,
-                        animation: 'pulseRing 1.8s infinite',
+                        opacity: 0.4,
+                        animation: 'pulseBar 1.4s ease-in-out infinite',
                         transition: 'width 0.4s ease',
                       }}
                     />

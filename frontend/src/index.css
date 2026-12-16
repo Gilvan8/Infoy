@@ -103,4 +103,9 @@ button, input, select, textarea { font-family: inherit; }
   50% { box-shadow: 0 0 0 10px rgba(255, 106, 0, 0); }
 }
 
+@keyframes pulseBar {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.95; }
+}
+
 .mic-live { background: #ef4444 !important; animation: pulseRing 1.2s infinite; }
