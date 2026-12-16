@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, Suspense } from 'react';
 import { apiFetch, apiStream } from './api';
 import { SKILLS, montarTextoSkill } from './skills';
+import { gerarCodigoOffline } from './offlineTemplates';
 import AuthScreen from './components/AuthScreen';
 const EvolucaoAdminTab = React.lazy(() => import('./components/EvolucaoAdminTab'));
 const GitTimelineTab = React.lazy(() => import('./components/GitTimelineTab'));
@@ -32,6 +33,13 @@ const DOCS_AGENTES = [
   ['🛡️ Agente Segurança', 'Escudo Constitucional: Direito à Vida, Caráter e bloqueio de senhas/CPF.'],
 ];
 
+const MENSAGEM_INICIAL = [
+  {
+    role: 'ia',
+    texto: 'Fala, Gilvan! Estou rodando com o motor real (Ollama gemma3:4b + Visão + Pesquisa Web + Voz + Git Próprio). Peça para criar algo, envie um print ou converse comigo direto.',
+  },
+];
+
 function limparCodigoParaFala(texto) {
   return (texto || '')
     .replace(/```[\s\S]*?```/g, ' Código atualizado no preview ao vivo. ')
@@ -41,6 +49,7 @@ function limparCodigoParaFala(texto) {
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
+  const [mostrarAuth, setMostrarAuth] = useState(false);
   const [tema, setTema] = useState(() => {
     const salvo = localStorage.getItem('infoy_tema');
     if (salvo) return salvo;
@@ -63,12 +72,7 @@ export default function App() {
   const [velocidadeVoz, setVelocidadeVoz] = useState(1.0);
   const [modoEconomico, setModoEconomico] = useState(false);
   const [tokensSessao, setTokensSessao] = useState(0);
-  const [mensagens, setMensagens] = useState([
-    {
-      role: 'ia',
-      texto: 'Fala, Gilvan! Estou rodando com o motor real (Ollama gemma3:4b + Visão + Pesquisa Web + Voz + Git Próprio). Peça para criar algo, envie um print ou converse comigo direto.',
-    },
-  ]);
+  const [mensagens, setMensagens] = useState(MENSAGEM_INICIAL);
   const [pedido, setPedido] = useState('');
   const [previaSkill, setPreviaSkill] = useState('');
   const [nomeSkillAtiva, setNomeSkillAtiva] = useState('');
@@ -100,15 +104,40 @@ export default function App() {
   const pedidoInputRef = useRef(null);
   const previaInputRef = useRef(null);
 
+  function exigirLogin() {
+    if (usuario) return false;
+    setMostrarAuth(true);
+    return true;
+  }
+
+  function abrirAba(id) {
+    if (id !== 'estudio' && id !== 'docs' && exigirLogin()) return;
+    setAba(id);
+  }
+
+  function sair() {
+    setUsuario(null);
+    setProjetos([]);
+    setCodigoAtual('');
+    setProjetoIdAtivo('');
+    setPedido('');
+    setImagensAnexas([]);
+    setMensagens(MENSAGEM_INICIAL);
+    setAba('estudio');
+  }
+
   async function carregarPerfil() {
     // Token agora vem via cookie httpOnly; credentials: 'include' envia automaticamente
     try {
-      const [me, proj, reg] = await Promise.all([apiFetch('/auth/me'), apiFetch('/api/projetos'), apiFetch('/reg')]);
+      const reg = await apiFetch('/reg');
+      setAreas(reg.especialidades?.areas || []);
+    } catch {}
+    try {
+      const [me, proj] = await Promise.all([apiFetch('/auth/me'), apiFetch('/api/projetos')]);
       setUsuario(me.usuario);
       if (me.usuario?.preferencias?.assistente_nome) setAssistenteNome(me.usuario.preferencias.assistente_nome);
       if (me.usuario?.preferencias?.modo_llm) setModoLlm(me.usuario.preferencias.modo_llm);
       setProjetos(proj.projetos || []);
-      setAreas(reg.especialidades?.areas || []);
     } catch {
       setUsuario(null);
     }
@@ -265,6 +294,7 @@ export default function App() {
       return;
     }
     if (file.type.startsWith('audio/')) {
+      if (exigirLogin()) return;
       setStatusStream('🎧 Transcrevendo áudio com FFmpeg + Whisper local...');
       const reader = new FileReader();
       reader.onload = async () => {
@@ -285,6 +315,7 @@ export default function App() {
   }
 
   async function gravarBiometriaVoz(modo) {
+    if (exigirLogin()) return;
     if (gravandoVozId) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setAvisoVozId('⚠️ Navegador sem suporte a gravação de áudio.');
@@ -433,6 +464,7 @@ export default function App() {
 
   async function aprovarIniciarProjeto(e) {
     e.preventDefault();
+    if (exigirLogin()) return;
     if (!novoProjNome.trim()) return;
     try {
       const res = await apiFetch('/api/projetos/iniciar', {
@@ -451,6 +483,7 @@ export default function App() {
   }
 
   async function salvarCodigoManualNoGit() {
+    if (exigirLogin()) return;
     if (!codigoAtual.trim()) return;
     setAvisoEditor('');
     try {
@@ -510,6 +543,26 @@ export default function App() {
     const promptFinal = texto || 'Analise esta imagem em detalhes e diga o que vê e o próximo passo.';
     if (promptFinal.toUpperCase().includes('PAUSA') && window.speechSynthesis) {
       window.speechSynthesis.cancel();
+    }
+
+    if (!usuario) {
+      const imgsEnviar = [...imagensAnexas];
+      const codigo = gerarCodigoOffline(promptFinal);
+      setMensagens((m) => [
+        ...m,
+        { role: 'user', texto: promptFinal, imagens: imgsEnviar },
+        {
+          role: 'ia',
+          texto: '💻 [Modo offline] Criei uma prévia local no Preview. Faça login para usar a IA real e salvar na INfoY Git Própria.',
+          selo: '✅ SELO LOCAL INfoY',
+          motor: 'offline-local',
+        },
+      ]);
+      setPedido('');
+      setImagensAnexas([]);
+      setCodigoAtual(codigo);
+      setAbaDireita('preview');
+      return;
     }
 
     const historicoRecente = mensagens.slice(-8).map((m) => ({ role: m.role, texto: m.texto }));
@@ -601,17 +654,6 @@ export default function App() {
     }
   }
 
-  if (!usuario) {
-    return (
-      <AuthScreen
-        onSuccess={(u) => {
-          setUsuario(u);
-          carregarPerfil();
-        }}
-      />
-    );
-  }
-
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <header style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, background: 'var(--painel)' }}>
@@ -626,9 +668,15 @@ export default function App() {
           <span style={{ fontSize: 11, padding: '4px 10px', borderRadius: 999, background: '#112a1d', color: 'var(--ok-texto)', border: '1px solid #22c55e55' }}>
             🛡️ Escudo: Direito à Vida Preservado
           </span>
-          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: 'var(--surface-2)', color: 'var(--roxo-texto)' }}>
-            🪙 {usuario.saldo_bvc} BVC
-          </span>
+          {usuario ? (
+            <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: 'var(--surface-2)', color: 'var(--roxo-texto)' }}>
+              🪙 {usuario.saldo_bvc} BVC
+            </span>
+          ) : (
+            <button className="btn-primary" style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => setMostrarAuth(true)}>
+              Entrar / Cadastrar
+            </button>
+          )}
           <select className="input-dark" style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }} value={assistenteNome} onChange={(e) => salvarAssistente(e.target.value, modoLlm)}>
             <option value="INfoY IA">Assistente: INfoY IA</option>
             <option value="João">Assistente: João</option>
@@ -669,7 +717,7 @@ export default function App() {
             ['docs', '📚 Central Docs'],
             ['suporte', '🆘 Ajuda & LGPD'],
           ].map(([id, label]) => (
-            <button key={id} className={aba === id ? 'btn-primary' : 'btn-ghost'} onClick={() => setAba(id)}>
+            <button key={id} className={aba === id ? 'btn-primary' : 'btn-ghost'} onClick={() => abrirAba(id)}>
               {label}
             </button>
           ))}
@@ -710,7 +758,7 @@ export default function App() {
           >
             {vozAtiva ? '🔊 Som ON' : '🔇 Som OFF'}
           </button>
-          <button className="btn-ghost" onClick={() => { setUsuario(null); }}>Sair</button>
+          {usuario && <button className="btn-ghost" onClick={sair}>Sair</button>}
         </nav>
       </header>
       {avisoVozId && (
@@ -1045,9 +1093,19 @@ export default function App() {
 
         {aba === 'suporte' && (
       <Suspense fallback={<div style={{ padding: 20, textAlign: 'center', color: 'var(--muted)' }}>Carregando Ajuda & LGPD...</div>}>
-        <SuporteLgpdTab usuario={usuario} onLogout={() => { setUsuario(null); }} />
+        <SuporteLgpdTab usuario={usuario} onLogout={sair} />
       </Suspense>)}
       </main>
+      {mostrarAuth && !usuario && (
+        <AuthScreen
+          onClose={() => setMostrarAuth(false)}
+          onSuccess={(u) => {
+            setUsuario(u);
+            setMostrarAuth(false);
+            carregarPerfil();
+          }}
+        />
+      )}
     </div>
   );
 }

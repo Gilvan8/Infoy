@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../api';
 
-export default function AuthScreen({ onSuccess }) {
+export default function AuthScreen({ onSuccess, onClose }) {
   const [tab, setTab] = useState('login');
   const [nome, setNome] = useState('');
   const [celular, setCelular] = useState('');
@@ -43,7 +43,7 @@ export default function AuthScreen({ onSuccess }) {
   }
 
   return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 20 }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'grid', placeItems: 'center', padding: 20, background: 'rgba(0, 0, 0, 0.72)', overflowY: 'auto' }}>
       <div className="glass" style={{ width: '100%', maxWidth: 440, padding: 28 }}>
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
           <div style={{ fontSize: 30, fontWeight: 900 }}>
@@ -86,6 +86,9 @@ export default function AuthScreen({ onSuccess }) {
             {loading ? 'Processando...' : tab === 'login' ? 'Entrar na Fábrica →' : 'Criar Conta Grátis →'}
           </button>
         </form>
+        <button type="button" className="btn-ghost" onClick={onClose} style={{ width: '100%', marginTop: 10, padding: 10 }}>
+          Continuar sem login
+        </button>
       </div>
     </div>
   );
