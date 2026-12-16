@@ -52,12 +52,12 @@ function criarTokenCookie(usuario) {
   const agora = Math.floor(Date.now() / 1000);
   const expire = agora + 60 * 60 * 24 * 7; // 7 dias
   const headerB64 = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   const payloadB64 = Buffer.from(JSON.stringify({ sub: String(usuario.id), iat: agora, exp: expire })).toString('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   const assinaturaB64 = crypto.createHmac('sha256', JWT_SECRET)
     .update(`${headerB64}.${payloadB64}`).digest('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   return `${headerB64}.${payloadB64}.${assinaturaB64}`;
 }
 
@@ -199,7 +199,7 @@ app.get('/auth/me', (req, res) => {
     // Verificar assinatura
     const expectedSig = crypto.createHmac('sha256', JWT_SECRET)
       .update(`${partes[0]}.${partes[1]}`).digest('base64')
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
     const obtidaSig = partes[2];
     if (expectedSig !== obtidaSig) {
       return res.status(401).json({ ok: false, erro: 'Token inválido.' });
@@ -221,6 +221,100 @@ app.get('/auth/me', (req, res) => {
   } catch (e) {
     return res.status(401).json({ ok: false, erro: 'Token inválido.' });
   }
+});
+
+// POST /auth/login - login de usuário (define cookie httpOnly infoy_token)
+// Rota adicional para compatibilidade com proxy Vite /auth
+app.post('/auth/login', (req, res) => {
+  // Encaminha para a rota principal /api/login
+  const { identificador, senha } = req.body;
+  if (!identificador || !senha) {
+    return res.status(401).json({ ok: false, erro: 'E-mail/celular ou senha inválidos.' });
+  }
+
+  const ident = String(identificador).toLowerCase();
+  const usuario = usuarios.get(ident) || usuarios.get(identificador);
+
+  if (!usuario || !verificarSenha(senha, usuario.senha_hash)) {
+    return res.status(401).json({ ok: false, erro: 'E-mail/celular ou senha inválidos.' });
+  }
+
+  // Remover senha do objeto de resposta
+  const { senha_hash, ...usuarioSemSenha } = usuario;
+  const token = criarTokenCookie(usuarioSemSenha);
+
+  // Definir cookie httpOnly (matching Worker: HttpOnly; Secure; SameSite=Lax; Path=/)
+  // secure: false para HTTP local; em produção usar true com HTTPS
+  res.cookie('infoy_token', token, {
+    httpOnly: true,
+    secure: false,
+    sameSite: 'lax',
+    path: '/'
+  });
+
+  return res.json({ ok: true, usuario: usuarioSemSenha });
+});
+
+// POST /auth/cadastrar - cadastrar novo usuário
+// Rota adicional para compatibilidade com proxy Vite /auth
+app.post('/auth/cadastrar', (req, res) => {
+  const { nome, email, senha, celular, ref } = req.body;
+
+  if (!nome || !email || !senha) {
+    return res.status(400).json({ ok: false, erro: 'Informe nome, e-mail e senha.' });
+  }
+
+  const emailLower = String(email).toLowerCase();
+
+  // Verificar se usuário já existe
+  if (usuarios.has(emailLower)) {
+    return res.status(400).json({ ok: false, erro: 'Este e-mail já está cadastrado.' });
+  }
+
+  // Gerar dados do usuário (matching Worker logic)
+  const base = String(nome).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'INFOY';
+  const carteira = '0xBVC' + crypto.randomBytes(16).toString('hex');
+  let codigo = `${base}${1000 + Math.floor(Math.random() * 9000)}`;
+  // Verificar código único
+  for (let i = 0; i < 6; i++) {
+    const usado = Array.from(usuarios.values()).some(u => u.codigo_afiliado === codigo);
+    if (!usado) break;
+    codigo = `${base}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
+
+  let indicador = null;
+  if (ref) {
+    const refUser = Array.from(usuarios.values()).find(u => u.codigo_afiliado === String(ref).toUpperCase());
+    if (refUser && refUser.carteira !== carteira) indicador = refUser.carteira;
+  }
+
+  const senhaHash = hashSenha(senha);
+  const novoUsuario = {
+    id: Date.now(),
+    nome,
+    email: emailLower,
+    senha_hash: senhaHash,
+    carteira,
+    saldo_bvc: 100,
+    codigo_afiliado: codigo,
+    indicado_por: indicador,
+    nivel: 'usuario',
+    profissao_ativa: 'geral'
+  };
+
+  usuarios.set(emailLower, novoUsuario);
+
+  // Bonus de cadastro e comissões (simplificado - matching Worker)
+  const token = criarTokenCookie(novoUsuario);
+
+  res.cookie('infoy_token', token, {
+    httpOnly: true,
+    secure: false,
+    sameSite: 'lax',
+    path: '/'
+  });
+
+  return res.json({ ok: true, usuario: novoUsuario });
 });
 
 // GET /health - health check (matching produção)
@@ -279,7 +373,7 @@ app.post('/api/criar', (req, res) => {
   }
 
   let codigoHtml;
-  const upper = String(pedido).toUpperCase();
+  const upper = String(pedido).toUpperCASE();
 
   if (/VENDAS|LANDING/.test(upper)) {
     codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Landing Page Vendas</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}h1{font-size:28px;margin-bottom:20px} .beneficio{margin:20px 0;padding:10px;background:#1a1a2e;border-radius:8px} .cta{display:inline-block;padding:12px 24px;background:#ff6b35;color:#fff;text-decoration:none;margin-top:20px;border-radius:4px}</style></head><body><h1>Solução de Vendas</h1><p>Benefício principal: Sua oferta aqui.</p><div class="benefício">Prova social: Depoimentos aqui.</div><a href="https://wa.me" class="cta">Comprar no WhatsApp</a></body></html>`;
@@ -306,18 +400,18 @@ app.post('/api/criar/stream', (req, res) => {
   res.flushHeaders();
 
   let texto = `Pedido: ${req.body.pedido || 'sem pedido'}`;
-  let codigoFinal = `<!-- Código gerado para: ${req.body.pedido || 'sem pedido'} -->\n<!DOCTYPE html><html><body><h1>Resultado da INfoY IA</h1><p>${texto}</p></body></html>`;
+  let codigoFinal = `<!-- Código gerado para: ${req.body.pedido || 'sem pedido'} -->\\n<!DOCTYPE html><html><body><h1>Resultado da INfoY IA</h1><p>${texto}</p></body></html>`;
 
   // Evento 1: status inicial
-  res.write(`data: {"tipo":"status","mensagem":"🛡️ Validando Constituição INfoY IA..."}\n\n`);
+  res.write(`data: {"tipo":"status","mensagem":"🛡️ Validando Constituição INfoY IA..."}\\n\\n`);
   // Evento 2: status de cérebros
-  res.write(`data: {"tipo":"status","mensagem":"🧠 Cérebros ativos: coder, seguranca..."}\n\n`);
+  res.write(`data: {"tipo":"status","mensagem":"🧠 Cérebros ativos: coder, seguranca..."}\\n\\n`);
 
   // Simular delay e depois enviar token + fim
   setTimeout(() => {
-    res.write(`data: {"tipo":"token","texto":"${texto}","motor_usado":"fallback-edge"}\n\n`);
+    res.write(`data: {"tipo":"token","texto":"${texto}","motor_usado":"fallback-edge"}\\n\\n`);
     setTimeout(() => {
-      res.write(`data: {"tipo":"fim","resposta":"${texto}","selo":"✅ SELO PRATA INfoY","motor_usado":"fallback-edge","codigo":codigoFinal,"projeto_id":1,"tokens_usados":10,"saldo_bvc":110}\n\n`);
+      res.write(`data: {"tipo":"fim","resposta":"${texto}","selo":"✅ SELO PRATA INfoY","motor_usado":"fallback-edge","codigo":codigoFinal,"projeto_id":1,"tokens_usados":10,"saldo_bvc":110}\\n\\n`);
       res.end();
     }, 500);
   }, 1000);
@@ -329,12 +423,12 @@ app.listen(PORT, '127.0.0.1', () => {
   console.log(`📝 Use as credenciais de teste:`);
   console.log(`   E-mail: gilvan9@gmail.com`);
   console.log(`   Senha: 123456`);
-  console.log(`\n📋 Fluxo de teste:`);
+  console.log(`\\n📋 Fluxo de teste:`);
   console.log(`   1. POST /api/login com e-mail/senha -> define cookie infoy_token`);
   console.log(`   2. O frontend usa credentials: 'include' para enviar o cookie auto`);
   console.log(`   3. Acessar http://127.0.0.1:43117 para o frontend`);
   console.log(`   4. No Estúdio: tocar as 5 skills, conferir prévia, enviar uma`);
-  console.log(`\n⚠️  Importante: O frontend deve usar credentials: 'include' para enviar o cookie automaticamente via navegador.`);
+  console.log(`\\n⚠️  Importante: O frontend deve usar credentials: 'include' para enviar o cookie automaticamente via navegador.`);
 });
 
 export default app;
