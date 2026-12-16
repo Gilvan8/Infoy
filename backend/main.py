@@ -436,7 +436,7 @@ async def api_evolucao(user: dict = Depends(usuario_atual)):
         {"nome": "Caráter, REG e Segurança LGPD", "base": 90, "avanco": 6, "detalhe": f"{counts['auditoria_seguranca']} eventos auditados + filtro entrada/saída"},
         {"nome": "Memória Semântica & Economia de Tokens", "base": 65, "avanco": 22 if not qdrant_ok else 30, "detalhe": f"{counts['memorias']} memórias + busca vetorial ({'Qdrant 43169' if qdrant_ok else 'PG Vetorial'})"},
         {"nome": "Visão, Áudio, Vídeo & Voz ID", "base": 55, "avanco": 30 if tem_voiceprint else 24, "detalhe": f"Foto/Print + Whisper/FFmpeg + Piper TTS ({'Voz cadastrada' if tem_voiceprint else 'Pronto para cadastrar Voz ID'})"},
-        {"nome": "Pesquisa Web Multi-Fonte", "base": 65, "avanco": 20, "detalhe": "Wikipédia PT-BR + DuckDuckGo com citações reais"},
+        {"nome": "Pesquisa Web Multi-Fonte", "base": 65, "avanco": 20, "detalhe": "Wikipédia PT-BR + DuckDuckGo + OpenAlex + arXiv + Stack Overflow"},
         {"nome": "Git Próprio + Pasta Aprovada", "base": 70, "avanco": 22 if counts["funcoes_codigo"] > 0 else 16, "detalhe": f"{counts['versoes_git']} versões, {counts['funcoes_codigo']} funções indexadas + sync em pasta local"},
         {"nome": "Economia BVC & Marketplace", "base": 85, "avanco": 0, "detalhe": "Carteira BVC, Pix simulado, split 80/20 e afiliados"},
         {"nome": "Escalabilidade, Rate-Limit & Admin (43183)", "base": 50, "avanco": 28 if counts["automacao_logs"] > 0 else 20, "detalhe": f"Pool 40 conexões + Rate-Limit 240/min + Porta 43183 | {counts['automacao_logs']} log(s)"},

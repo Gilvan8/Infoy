@@ -6,6 +6,7 @@
  */
 
 import { ESPECIALIDADES } from './especialidades.js';
+import { pesquisarWebReal } from './web_search.js';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -716,7 +717,7 @@ function deveGerarCodigo(pedido, codigoAtual) {
   return /site|jogo|app|aplicativo|p[aá]gina|pagina|landing|calculadora|c[oó]digo|html|css|javascript|programa|sistema|portf[oó]lio|portfolio|quiz|clone|formul[aá]rio|formulario|painel|dashboard|loja virtual/.test(p);
 }
 
-function montarMensagens({ pedido, historico, codigoAtual, coder, assistenteNome, profissao, cerebros, curta }) {
+function montarMensagens({ pedido, historico, codigoAtual, coder, assistenteNome, profissao, cerebros, curta, fontesWeb }) {
   const sistema = [
     `Você é ${assistenteNome || 'INfoY IA'}, a assistente da plataforma INfoY IA (Bitverso). Idioma: pt-BR.`,
     'Regra suprema: preservar a vida e nunca ajudar a causar dano, crime, golpe ou invasão. Diga NÃO com respeito e ofereça alternativa segura.',
@@ -727,6 +728,7 @@ function montarMensagens({ pedido, historico, codigoAtual, coder, assistenteNome
       ? 'Para pedidos de criação ou edição de site, jogo ou app: responda com um único bloco de código html contendo um arquivo HTML completo, autocontido (CSS e JS embutidos), sem texto fora do bloco.'
       : 'Responda em texto claro, direto e prático.',
     curta && curta.length ? `Pedidos recentes do usuário: ${curta.slice(-5).join(' | ')}` : '',
+    fontesWeb && fontesWeb.length ? `Fontes reais consultadas agora (cite os links relevantes):\n${fontesWeb.map((f) => `- ${f.titulo}: ${f.resumo} (${f.url})`).join('\n')}` : '',
     codigoAtual ? `Código atual do projeto (edite preservando o que já funciona):\n\`\`\`html\n${String(codigoAtual).slice(0, 12000)}\n\`\`\`` : '',
   ]
     .filter(Boolean)
@@ -854,6 +856,7 @@ async function handleCriar(request, env) {
   if (projetoId) await verificarDonoProjeto(env, user, projetoId);
 
   const curta = env.MEMORIA_CURTA ? parseJson(await env.MEMORIA_CURTA.get(`curta:${user.id}`), []) : [];
+  const fontesWeb = cerebros.includes('pesquisador') ? await pesquisarWebReal(pedido) : [];
   const mensagens = montarMensagens({
     pedido,
     historico: body.historico,
@@ -863,6 +866,7 @@ async function handleCriar(request, env) {
     profissao: body.profissao,
     cerebros,
     curta: Array.isArray(curta) ? curta : [],
+    fontesWeb,
   });
 
   let resposta = '';
@@ -887,7 +891,7 @@ async function handleCriar(request, env) {
     cerebros_usados: cerebros,
     motor_usado: motorUsado,
     selo: fin.codigo ? '🏆 SELO OURO INfoY' : '✅ SELO PRATA INfoY',
-    fontes_web: [],
+    fontes_web: fontesWeb,
     agentes: AGENTES.map((nome) => ({ nome, status: 'concluído' })),
     aviso: fin.aviso || '',
     tokens_usados: Math.max(1, Math.ceil((pedido.length + resposta.length) / 4)),
@@ -909,6 +913,7 @@ async function handleCriarStream(request, env) {
   if (projetoId) await verificarDonoProjeto(env, user, projetoId);
 
   const curta = env.MEMORIA_CURTA ? parseJson(await env.MEMORIA_CURTA.get(`curta:${user.id}`), []) : [];
+  const fontesWeb = cerebros.includes('pesquisador') ? await pesquisarWebReal(pedido) : [];
   const mensagens = montarMensagens({
     pedido,
     historico: body.historico,
@@ -918,6 +923,7 @@ async function handleCriarStream(request, env) {
     profissao: body.profissao,
     cerebros,
     curta: Array.isArray(curta) ? curta : [],
+    fontesWeb,
   });
 
   const sse = (obj) => enc.encode(`data: ${JSON.stringify(obj)}\n\n`);
@@ -937,6 +943,7 @@ async function handleCriarStream(request, env) {
       try {
         enviar({ tipo: 'status', mensagem: '🛡️ Validando Constituição INfoY IA...' });
         enviar({ tipo: 'status', mensagem: `🧠 Cérebros ativos: ${cerebros.join(', ')}` });
+        if (fontesWeb.length) enviar({ tipo: 'status', mensagem: `🔍 ${fontesWeb.length} fonte(s) real(is) consultada(s) na web...` });
 
         let texto = '';
         if (!env.AI) {
@@ -993,7 +1000,7 @@ async function handleCriarStream(request, env) {
           resposta: texto,
           selo: fin.codigo ? '🏆 SELO OURO INfoY' : '✅ SELO PRATA INfoY',
           motor_usado: motor,
-          fontes_web: [],
+          fontes_web: fontesWeb,
           agentes: AGENTES.map((nome) => ({ nome, status: 'concluído' })),
           codigo: fin.codigo || null,
           projeto_id: fin.projetoId || null,
@@ -1269,7 +1276,7 @@ async function handleEvolucao(env, user) {
     { nome: 'Caráter, REG e Segurança LGPD', base: 90, avanco: 6, detalhe: `${counts.auditoria_seguranca} eventos auditados + filtro entrada/saída` },
     { nome: 'Memória Semântica & Economia de Tokens', base: 65, avanco: 22, detalhe: `${counts.memorias} memórias + KV de memória curta` },
     { nome: 'Visão, Áudio, Vídeo & Voz ID', base: 55, avanco: prefs.voiceprint ? 30 : 20, detalhe: 'Whisper Edge + voz do navegador; Voz ID no backend local' },
-    { nome: 'Pesquisa Web Multi-Fonte', base: 65, avanco: 10, detalhe: 'Disponível no backend local (Wikipédia + DuckDuckGo)' },
+    { nome: 'Pesquisa Web Multi-Fonte', base: 65, avanco: 10, detalhe: 'Wikipédia + DuckDuckGo + OpenAlex + arXiv + Stack Overflow' },
     { nome: 'Git Próprio + Pasta Aprovada', base: 70, avanco: 22, detalhe: `${counts.versoes_git} versões, ${counts.funcoes_codigo} funções indexadas no D1` },
     { nome: 'Economia BVC & Marketplace', base: 85, avanco: 0, detalhe: 'Carteira BVC, Pix simulado, split 80/20 e afiliados' },
     { nome: 'Escalabilidade, Rate-Limit & Admin', base: 50, avanco: 28, detalhe: `Edge Cloudflare + D1 | ${counts.automacao_logs} log(s) de automação` },

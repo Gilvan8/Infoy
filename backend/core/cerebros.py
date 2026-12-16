@@ -1,6 +1,8 @@
 """7 Cérebros Dinâmicos da INfoY IA com Ollama Chat/Visão, Streaming SSE, Pesquisa Web e Fallback Offline."""
+import asyncio
 import json
 import re
+import xml.etree.ElementTree as ET
 from collections.abc import AsyncGenerator
 import httpx
 from .config import settings
@@ -105,44 +107,148 @@ def _limpar_b64_imagem(img: str) -> str:
     return s
 
 
-async def pesquisar_web_real(consulta: str, max_resultados: int = 3) -> list[dict]:
-    """Busca fontes reais na Wikipédia PT-BR e DuckDuckGo Instant Answer sem inventar dados."""
+_RE_PESQUISA_CODIGO = re.compile(
+    r"\b(python|javascript|typescript|react|vue|node|html|css|api|sql|git|docker|linux|java|c\+\+|c#|php|erro|bug|função|funcao|código|codigo|programação|programacao|biblioteca|framework)\b",
+    re.I,
+)
+_RE_PESQUISA_CIENCIA = re.compile(
+    r"\b(estudo|estudos|pesquisa|pesquisas|artigo|artigos|paper|ciência|ciencia|científico|cientifico|acadêmico|academico|universidade|saúde|saude|medicina|física|fisica|química|quimica|biologia|história|historia|filosofia|economia|direito|lei|matemática|matematica|astronomia|tecnologia)\b",
+    re.I,
+)
+
+
+def _resumo_openalex(item: dict) -> str:
+    inv = item.get("abstract_inverted_index") or {}
+    if not inv:
+        return ""
+    palavras = sorted((pos, palavra) for palavra, posicoes in inv.items() for pos in posicoes)
+    return " ".join(palavra for _, palavra in palavras)[:280]
+
+
+async def _buscar_wikipedia(client: httpx.AsyncClient, q: str, limite: int) -> list[dict]:
+    r = await client.get(
+        "https://pt.wikipedia.org/w/api.php",
+        params={"action": "query", "list": "search", "srsearch": q, "format": "json", "utf8": 1, "srlimit": limite},
+    )
+    if r.status_code != 200 or not r.text.strip():
+        return []
+    fontes = []
+    for item in r.json().get("query", {}).get("search", [])[:limite]:
+        titulo = item.get("title", "")
+        snippet = re.sub(r"<[^>]+>", "", item.get("snippet", "")).strip()
+        fontes.append({
+            "titulo": titulo,
+            "resumo": snippet,
+            "url": f"https://pt.wikipedia.org/wiki/{titulo.replace(' ', '_')}",
+        })
+    return fontes
+
+
+async def _buscar_ddg(client: httpx.AsyncClient, q: str) -> list[dict]:
+    r = await client.get(
+        "https://api.duckduckgo.com/",
+        params={"q": q, "format": "json", "no_html": 1, "skip_disambig": 1},
+    )
+    if r.status_code != 200 or not r.text.strip():
+        return []
+    ddg = r.json()
+    if not ddg.get("AbstractText"):
+        return []
+    return [{
+        "titulo": ddg.get("Heading") or "DuckDuckGo",
+        "resumo": ddg["AbstractText"][:280],
+        "url": ddg.get("AbstractURL") or "https://duckduckgo.com",
+    }]
+
+
+async def _buscar_stackoverflow(client: httpx.AsyncClient, q: str, limite: int) -> list[dict]:
+    r = await client.get(
+        "https://api.stackexchange.com/2.3/search/advanced",
+        params={"order": "desc", "sort": "relevance", "q": q, "site": "stackoverflow", "pagesize": limite},
+    )
+    if r.status_code != 200 or not r.text.strip():
+        return []
+    fontes = []
+    for item in r.json().get("items", [])[:limite]:
+        titulo = re.sub(r"<[^>]+>", "", item.get("title", "")).strip()
+        respostas = int(item.get("answer_count") or 0)
+        nota = int(item.get("score") or 0)
+        fontes.append({
+            "titulo": titulo,
+            "resumo": f"Pergunta no Stack Overflow com {respostas} resposta(s), nota {nota}.",
+            "url": item.get("link") or "https://stackoverflow.com",
+        })
+    return fontes
+
+
+async def _buscar_openalex(client: httpx.AsyncClient, q: str, limite: int) -> list[dict]:
+    r = await client.get(
+        "https://api.openalex.org/works",
+        params={"search": q, "per-page": limite},
+    )
+    if r.status_code != 200 or not r.text.strip():
+        return []
+    fontes = []
+    for item in r.json().get("results", [])[:limite]:
+        resumo = _resumo_openalex(item) or f"Publicação científica de {item.get('publication_year') or 'ano não informado'}."
+        fontes.append({
+            "titulo": item.get("title") or "OpenAlex",
+            "resumo": resumo,
+            "url": item.get("doi") or item.get("id") or "https://openalex.org",
+        })
+    return fontes
+
+
+async def _buscar_arxiv(client: httpx.AsyncClient, q: str, limite: int) -> list[dict]:
+    r = await client.get(
+        "https://export.arxiv.org/api/query",
+        params={"search_query": f"all:{q}", "max_results": limite},
+    )
+    if r.status_code != 200 or not r.text.strip():
+        return []
+    try:
+        raiz = ET.fromstring(r.text)
+    except ET.ParseError:
+        return []
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    fontes = []
+    for entry in raiz.findall("a:entry", ns)[:limite]:
+        titulo = " ".join((entry.findtext("a:title", default="", namespaces=ns) or "").split())
+        resumo = " ".join((entry.findtext("a:summary", default="", namespaces=ns) or "").split())[:280]
+        url = entry.findtext("a:id", default="", namespaces=ns) or "https://arxiv.org"
+        if titulo:
+            fontes.append({"titulo": titulo, "resumo": resumo, "url": url})
+    return fontes
+
+
+async def pesquisar_web_real(consulta: str, max_resultados: int = 4) -> list[dict]:
+    """Busca fontes reais na Wikipédia, DuckDuckGo, Stack Overflow, OpenAlex e arXiv sem inventar dados."""
     ruido = re.compile(r"\b(pesquise|pesquisa|busque|buscar|o que é|o que e|quem é|quem e|sobre|me diga|em \d+ frases?|por favor|na web|fontes?)\b", re.I)
     q = " ".join(ruido.sub(" ", consulta or "").split()).strip()[:120] or (consulta or "").strip()[:120]
     if not q:
         return []
-    fontes: list[dict] = []
+
+    tarefas = []
     try:
         async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": "INfoY-IA/2.0 (https://bitverso.pro)"}) as client:
-            r_wiki = await client.get(
-                "https://pt.wikipedia.org/w/api.php",
-                params={"action": "query", "list": "search", "srsearch": q, "format": "json", "utf8": 1, "srlimit": max_resultados},
-            )
-            if r_wiki.status_code == 200 and r_wiki.text.strip():
-                for item in r_wiki.json().get("query", {}).get("search", [])[:max_resultados]:
-                    snippet = re.sub(r"<[^>]+>", "", item.get("snippet", "")).strip()
-                    titulo = item.get("title", "")
-                    fontes.append({
-                        "titulo": titulo,
-                        "resumo": snippet,
-                        "url": f"https://pt.wikipedia.org/wiki/{titulo.replace(' ', '_')}",
-                    })
-
-            r_ddg = await client.get(
-                "https://api.duckduckgo.com/",
-                params={"q": q, "format": "json", "no_html": 1, "skip_disambig": 1},
-            )
-            if r_ddg.status_code == 200 and r_ddg.text.strip():
-                ddg = r_ddg.json()
-                if ddg.get("AbstractText"):
-                    fontes.append({
-                        "titulo": ddg.get("Heading") or "DuckDuckGo",
-                        "resumo": ddg["AbstractText"][:280],
-                        "url": ddg.get("AbstractURL") or "https://duckduckgo.com",
-                    })
+            tarefas = [_buscar_wikipedia(client, q, max_resultados), _buscar_ddg(client, q)]
+            if _RE_PESQUISA_CODIGO.search(q):
+                tarefas.append(_buscar_stackoverflow(client, q, 2))
+            if _RE_PESQUISA_CIENCIA.search(q):
+                tarefas.extend([_buscar_openalex(client, q, 2), _buscar_arxiv(client, q, 2)])
+            resultados = await asyncio.gather(*tarefas, return_exceptions=True)
     except Exception:
-        return fontes
-    return fontes[:max_resultados]
+        return []
+
+    listas = [grupo for grupo in resultados if isinstance(grupo, list) and grupo]
+    fontes: list[dict] = []
+    i = 0
+    while len(fontes) < max_resultados and any(i < len(lista) for lista in listas):
+        for lista in listas:
+            if i < len(lista) and len(fontes) < max_resultados:
+                fontes.append(lista[i])
+        i += 1
+    return fontes
 
 
 def montar_mensagens_chat(
