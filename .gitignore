@@ -12,6 +12,8 @@ frontend/node_modules/
 # Dados locais do PostgreSQL, backups e logs
 banco/pg_data/
 banco/pg.log
+scripts/mock_*.json
+tmp/
 backups/
 git-proprio/
 *.tar.gz

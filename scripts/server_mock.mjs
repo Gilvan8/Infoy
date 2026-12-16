@@ -6,7 +6,11 @@
 
 import express from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import cookieParser from 'cookie-parser';
+import { pesquisarWebReal } from '../cloudflare/web_search.js';
+import { gerarCodigoOffline } from '../frontend/src/offlineTemplates.js';
 
 const app = express();
 const PORT = 43129;
@@ -17,8 +21,88 @@ app.use(cookieParser());
 // Emulação de KV em memória
 const kvCurta = new Map();
 
-// Banco de usuários em memória (com hash de senha PBKDF2)
+// Banco de usuários local (em memória + arquivo JSON com hash de senha PBKDF2)
 const usuarios = new Map();
+const ARQUIVO_USUARIOS = fileURLToPath(new URL('./mock_usuarios.json', import.meta.url));
+
+// Projetos locais (em memória + arquivo JSON)
+const projetos = [];
+const ARQUIVO_PROJETOS = fileURLToPath(new URL('./mock_projetos.json', import.meta.url));
+
+function salvarProjetos() {
+  try {
+    fs.writeFileSync(ARQUIVO_PROJETOS, JSON.stringify(projetos, null, 2));
+  } catch (err) {
+    console.error('⚠️ Não foi possível salvar projetos do mock:', err.message);
+  }
+}
+
+function carregarProjetos() {
+  try {
+    if (!fs.existsSync(ARQUIVO_PROJETOS)) return;
+    const lista = JSON.parse(fs.readFileSync(ARQUIVO_PROJETOS, 'utf8'));
+    if (Array.isArray(lista)) projetos.push(...lista);
+  } catch (err) {
+    console.error('⚠️ Não foi possível carregar projetos do mock:', err.message);
+  }
+}
+
+function usuarioDoToken(req) {
+  const token = req.cookies?.infoy_token;
+  if (!token) return null;
+  try {
+    const partes = token.split('.');
+    if (partes.length !== 3) return null;
+    const payload = JSON.parse(Buffer.from(partes[1], 'base64url').toString('utf8'));
+    return Array.from(usuarios.values()).find((u) => String(u.id) === String(payload.sub)) || null;
+  } catch {
+    return null;
+  }
+}
+
+function salvarProjeto(usuarioId, nome, codigo, projetoIdExistente) {
+  const agora = new Date().toISOString();
+  let projeto = projetoIdExistente ? projetos.find((p) => p.id === Number(projetoIdExistente)) : null;
+  if (projeto) {
+    if (nome) projeto.nome = String(nome).slice(0, 80);
+    if (codigo !== undefined) projeto.codigo = codigo;
+    projeto.atualizado_em = agora;
+  } else {
+    projeto = {
+      id: Date.now(),
+      usuario_id: usuarioId,
+      nome: String(nome || 'Projeto').slice(0, 80),
+      pasta: '',
+      codigo: codigo || '',
+      criado_em: agora,
+      atualizado_em: agora,
+    };
+    projetos.unshift(projeto);
+  }
+  salvarProjetos();
+  return projeto;
+}
+
+function salvarUsuarios() {
+  try {
+    fs.writeFileSync(ARQUIVO_USUARIOS, JSON.stringify(Array.from(usuarios.values()), null, 2));
+  } catch (err) {
+    console.error('⚠️ Não foi possível salvar usuários do mock:', err.message);
+  }
+}
+
+function carregarUsuarios() {
+  try {
+    if (!fs.existsSync(ARQUIVO_USUARIOS)) return;
+    const lista = JSON.parse(fs.readFileSync(ARQUIVO_USUARIOS, 'utf8'));
+    if (!Array.isArray(lista)) return;
+    for (const u of lista) {
+      if (u?.email && u?.senha_hash) usuarios.set(String(u.email).toLowerCase(), u);
+    }
+  } catch (err) {
+    console.error('⚠️ Não foi possível carregar usuários do mock:', err.message);
+  }
+}
 
 // Segredo JWT para signing de tokens (igual ao Worker)
 const JWT_SECRET = 'teste-secret-infoy-2026';
@@ -74,8 +158,13 @@ const usuarioTeste = {
   profissao_ativa: 'geral'
 };
 
-// Salvar usuário de teste ao iniciar
-usuarios.set(usuarioTeste.email, usuarioTeste);
+// Carregar dados salvos e garantir o usuário de teste
+carregarUsuarios();
+carregarProjetos();
+if (!usuarios.has(usuarioTeste.email)) {
+  usuarios.set(usuarioTeste.email, usuarioTeste);
+  salvarUsuarios();
+}
 kvCurta.set('curta:1', JSON.stringify({ total: 5, data: 'ok' }));
 
 // Rotas
@@ -157,6 +246,7 @@ app.post('/api/cadastrar', (req, res) => {
   };
 
   usuarios.set(emailLower, novoUsuario);
+  salvarUsuarios();
 
   // Bonus de cadastro e comissões (simplificado - matching Worker)
   const token = criarTokenCookie(novoUsuario);
@@ -304,6 +394,7 @@ app.post('/auth/cadastrar', (req, res) => {
   };
 
   usuarios.set(emailLower, novoUsuario);
+  salvarUsuarios();
 
   // Bonus de cadastro e comissões (simplificado - matching Worker)
   const token = criarTokenCookie(novoUsuario);
@@ -341,30 +432,55 @@ app.post('/api/assistente/preferencia', (req, res) => {
   return res.json({ ok: true, preferencias: req.body });
 });
 
+// GET /api/evolucao - prontidão das 8 camadas (mesmo formato do Worker)
+app.get('/api/evolucao', (req, res) => {
+  const camadas = [
+    { nome: 'Cérebro LLM + Streaming SSE', base: 75, avanco: 18, detalhe: 'Workers AI (Qwen Coder + Llama) ativo com streaming SSE' },
+    { nome: 'Caráter, REG e Segurança LGPD', base: 90, avanco: 6, detalhe: '0 eventos auditados + filtro entrada/saída' },
+    { nome: 'Memória Semântica & Economia de Tokens', base: 65, avanco: 22, detalhe: '0 memórias + KV de memória curta' },
+    { nome: 'Visão, Áudio, Vídeo & Voz ID', base: 55, avanco: 20, detalhe: 'Whisper Edge + voz do navegador; Voz ID no backend local' },
+    { nome: 'Pesquisa Web Multi-Fonte', base: 65, avanco: 10, detalhe: 'Wikipédia + DuckDuckGo + OpenAlex + arXiv + Stack Overflow' },
+    { nome: 'Git Próprio + Pasta Aprovada', base: 70, avanco: 22, detalhe: '0 versões, 0 funções indexadas no D1' },
+    { nome: 'Economia BVC & Marketplace', base: 85, avanco: 0, detalhe: 'Carteira BVC, Pix simulado, split 80/20 e afiliados' },
+    { nome: 'Escalabilidade, Rate-Limit & Admin', base: 50, avanco: 28, detalhe: 'Edge Cloudflare + D1 | 0 log(s) de automação' },
+  ];
+  const total = Math.round((camadas.reduce((s, c) => s + c.base + c.avanco, 0) / camadas.length) * 10) / 10;
+  return res.json({ ok: true, total_pct: total, qdrant_online: false, camadas });
+});
+
 // GET /api/projetos - listar projetos do usuário logado
 app.get('/api/projetos', (req, res) => {
-  // Simples: retorna lista vazia ou do usuário se houver token
-  const user = Array.from(usuarios.values()).find(u => {
-    const token = req.cookies?.infoy_token;
-    if (!token) return false;
-    try {
-      const partes = token.split('.');
-      const payloadStr = Buffer.from(partes[1], 'base64url').toString('utf8');
-      const payload = JSON.parse(payloadStr);
-      return payload.sub === String(u.id);
-    } catch {}
-    return false;
-  }) || { saldo_bvc: 100 };
+  const user = usuarioDoToken(req);
+  const lista = user
+    ? projetos
+        .filter((p) => p.usuario_id === user.id)
+        .map(({ id, nome, pasta, criado_em, atualizado_em }) => ({ id, nome, pasta, criado_em, atualizado_em }))
+    : [];
+  return res.json({ ok: true, projetos: lista });
+});
 
-  return res.json({ ok: true, projetos: [] });
+// GET /api/projetos/:id - carregar um projeto do usuário logado
+app.get('/api/projetos/:id', (req, res) => {
+  const user = usuarioDoToken(req);
+  const projeto = user ? projetos.find((p) => p.id === Number(req.params.id) && p.usuario_id === user.id) : null;
+  if (!projeto) return res.status(404).json({ ok: false, erro: 'Projeto não encontrado.' });
+  return res.json({
+    ok: true,
+    projeto: { ...projeto, arquivos: { 'index.html': projeto.codigo || '' } },
+  });
 });
 
 // POST /api/projetos/iniciar - iniciar novo projeto
 app.post('/api/projetos/iniciar', (req, res) => {
   const { nome, pasta_destino } = req.body;
-  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${nome}</title></head><body style="font-family:system-ui,sans-serif;background:#090910;color:#fff;padding:32px"><h1>${nome}</h1><p>Projeto iniciado na INfoY IA.</p></body></html>`;
+  const user = usuarioDoToken(req);
+  const titulo = String(nome || 'Novo Projeto').slice(0, 80);
+  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${titulo}</title></head><body style="font-family:system-ui,sans-serif;background:#090910;color:#fff;padding:32px"><h1>${titulo}</h1><p>Projeto iniciado na INfoY IA.</p></body></html>`;
+  const projeto = salvarProjeto(user?.id || 0, titulo, html);
+  projeto.pasta = pasta_destino || `Documentos\\INfoY_Projetos\\${titulo.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  salvarProjetos();
 
-  return res.json({ ok: true, projeto: { id: 1, nome, pasta: pasta_destino || 'edge://infoy/projetos/novo', codigo: html } });
+  return res.json({ ok: true, projeto: { id: projeto.id, nome: projeto.nome, pasta: projeto.pasta, codigo: projeto.codigo } });
 });
 
 // POST /api/criar - criar projeto via IA (gera código HTML baseado no pedido)
@@ -374,8 +490,9 @@ app.post('/api/criar', (req, res) => {
     return res.status(400).json({ ok: false, erro: 'Descreva o que você quer criar.' });
   }
 
+  const user = usuarioDoToken(req);
   let codigoHtml;
-  const upper = String(pedido).toUpperCASE();
+  const upper = String(pedido).toUpperCase();
 
   if (/VENDAS|LANDING/.test(upper)) {
     codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Landing Page Vendas</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}h1{font-size:28px;margin-bottom:20px} .beneficio{margin:20px 0;padding:10px;background:#1a1a2e;border-radius:8px} .cta{display:inline-block;padding:12px 24px;background:#ff6b35;color:#fff;text-decoration:none;margin-top:20px;border-radius:4px}</style></head><body><h1>Solução de Vendas</h1><p>Benefício principal: Sua oferta aqui.</p><div class="benefício">Prova social: Depoimentos aqui.</div><a href="https://wa.me" class="cta">Comprar no WhatsApp</a></body></html>`;
@@ -391,32 +508,61 @@ app.post('/api/criar', (req, res) => {
     codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>INfoY IA - Criação</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}h1{font-size:24px}</style></head><body><h1>Sua criação será gerada aqui</h1><p>Pedido: ${String(pedido).slice(0, 50)}</p></body></html>`;
   }
 
-  return res.json({ ok: true, resposta: `Pedido recebido: ${pedido}`, codigo: codigoHtml });
+  const projeto = salvarProjeto(user?.id || 0, String(pedido).slice(0, 80), codigoHtml);
+  return res.json({ ok: true, resposta: `Pedido recebido: ${pedido}`, codigo: codigoHtml, projeto_id: projeto.id });
+});
+
+// POST /api/git/salvar - salvar código manual no projeto
+app.post('/api/git/salvar', (req, res) => {
+  const { projeto_id, nome, codigo, descricao } = req.body;
+  const user = usuarioDoToken(req);
+  const projeto = salvarProjeto(user?.id || 0, nome || 'Projeto Estúdio INfoY', codigo || '', projeto_id);
+  return res.json({ ok: true, projeto_id: projeto.id, versao: { numero_versao: 1, descricao: descricao || '' } });
 });
 
 // POST /api/criar/stream - stream SSE (matching Worker SSE format)
-app.post('/api/criar/stream', (req, res) => {
+app.post('/api/criar/stream', async (req, res) => {
+  const user = usuarioDoToken(req);
+  const pedido = String(req.body.pedido || 'sem pedido');
+  const projetoId = req.body.projeto_id ? Number(req.body.projeto_id) : null;
+  const querPesquisa = /pesquis|quem [eé]|o que [eé]|fonte|not[ií]cia/i.test(pedido);
+  const querCodigo = /jogo|game|site|p[áa]gina|landing|formul|portf|app|calculadora|quiz|clone|html|programa|sistema|painel|dashboard|loja/i.test(pedido);
+  const fontes = querPesquisa ? await pesquisarWebReal(pedido) : [];
+  const texto = fontes.length
+    ? `🔍 Fontes encontradas para "${pedido}":\n` + fontes.map((f) => `- ${f.titulo}: ${f.resumo} (${f.url})`).join('\n')
+    : querCodigo
+      ? `💻 [Modo local] Criei uma prévia de "${pedido}" no Preview.`
+      : `Pedido recebido: ${pedido}`;
+  const codigoFinal = querCodigo || !querPesquisa ? gerarCodigoOffline(pedido) : null;
+  const projeto = codigoFinal ? salvarProjeto(user?.id || 0, pedido.slice(0, 80), codigoFinal, projetoId) : null;
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
+  const enviar = (evento) => res.write(`data: ${JSON.stringify(evento)}\n\n`);
 
-  let texto = `Pedido: ${req.body.pedido || 'sem pedido'}`;
-  let codigoFinal = `<!-- Código gerado para: ${req.body.pedido || 'sem pedido'} -->\\n<!DOCTYPE html><html><body><h1>Resultado da INfoY IA</h1><p>${texto}</p></body></html>`;
+  enviar({ tipo: 'status', mensagem: '🛡️ Validando Constituição INfoY IA...' });
+  enviar({ tipo: 'status', mensagem: `🧠 Cérebros ativos: ${querPesquisa ? 'pesquisador, ' : ''}${querCodigo ? 'coder, ' : ''}seguranca` });
+  if (fontes.length) enviar({ tipo: 'status', mensagem: `🔍 ${fontes.length} fonte(s) real(is) consultada(s) na web...` });
 
-  // Evento 1: status inicial
-  res.write(`data: {"tipo":"status","mensagem":"🛡️ Validando Constituição INfoY IA..."}\\n\\n`);
-  // Evento 2: status de cérebros
-  res.write(`data: {"tipo":"status","mensagem":"🧠 Cérebros ativos: coder, seguranca..."}\\n\\n`);
-
-  // Simular delay e depois enviar token + fim
   setTimeout(() => {
-    res.write(`data: {"tipo":"token","texto":"${texto}","motor_usado":"fallback-edge"}\\n\\n`);
+    enviar({ tipo: 'token', texto, motor_usado: 'fallback-edge' });
     setTimeout(() => {
-      res.write(`data: {"tipo":"fim","resposta":"${texto}","selo":"✅ SELO PRATA INfoY","motor_usado":"fallback-edge","codigo":codigoFinal,"projeto_id":1,"tokens_usados":10,"saldo_bvc":110}\\n\\n`);
+      enviar({
+        tipo: 'fim',
+        resposta: texto,
+        selo: codigoFinal ? '🏆 SELO OURO INfoY' : '✅ SELO PRATA INfoY',
+        motor_usado: 'fallback-edge',
+        codigo: codigoFinal,
+        fontes_web: fontes,
+        projeto_id: projeto?.id || null,
+        tokens_usados: Math.max(1, Math.ceil((pedido.length + texto.length) / 4)),
+        saldo_bvc: user?.saldo_bvc ?? 100,
+      });
       res.end();
-    }, 500);
-  }, 1000);
+    }, 400);
+  }, 600);
 });
 
 // Iniciar servidor
