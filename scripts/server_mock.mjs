@@ -168,7 +168,8 @@ app.post('/api/cadastrar', (req, res) => {
     path: '/'
   });
 
-  return res.json({ ok: true, usuario: novoUsuario });
+  const { senha_hash, ...usuarioSemSenha } = novoUsuario;
+  return res.json({ ok: true, usuario: usuarioSemSenha });
 });
 
 // POST /api/logout - logout (limpa cookie)
@@ -314,7 +315,8 @@ app.post('/auth/cadastrar', (req, res) => {
     path: '/'
   });
 
-  return res.json({ ok: true, usuario: novoUsuario });
+  const { senha_hash, ...usuarioSemSenha } = novoUsuario;
+  return res.json({ ok: true, usuario: usuarioSemSenha });
 });
 
 // GET /health - health check (matching produção)
