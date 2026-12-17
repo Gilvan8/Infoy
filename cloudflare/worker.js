@@ -386,7 +386,7 @@ async function handleLogin(request, env) {
 
 async function handleLogout(env) {
   const response = json({ ok: true });
-  response.headers.set('Set-Cookie', `infoy_token=; Max-Age=0; Path=/; HttpOnly; Secure`);
+  response.headers.set('Set-Cookie', `infoy_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`);
   return response;
 }
 
@@ -1406,7 +1406,7 @@ export default {
         return json({ ok: true });
       }
 
-      if (path === '/auth/logout' && method === 'GET') return await handleLogout(env);
+      if ((path === '/auth/logout' || path === '/api/logout') && (method === 'GET' || method === 'POST')) return await handleLogout(env);
   if (path === '/health' && method === 'GET') return await handleHealth(env);
 
       if (path === '/reg' && method === 'GET') {
