@@ -4,6 +4,7 @@ import { SKILLS, montarTextoSkill } from './skills';
 import { gerarCodigoOffline } from './offlineTemplates';
 import AuthScreen from './components/AuthScreen';
 import PromptPage from './components/PromptPage';
+import { ListaMensagens, ProgressoIA } from './components/ChatCompartilhado';
 const EvolucaoAdminTab = React.lazy(() => import('./components/EvolucaoAdminTab'));
 const GitTimelineTab = React.lazy(() => import('./components/GitTimelineTab'));
 const MarketplaceAfiliadoTab = React.lazy(() => import('./components/MarketplaceAfiliadoTab'));
@@ -56,7 +57,8 @@ export default function App() {
     if (salvo) return salvo;
     return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
   });
-  const [aba, setAba] = useState('prompt');
+    const [aba, setAba] = useState('prompt');
+  const [abaPendente, setAbaPendente] = useState(null);
   const [areas, setAreas] = useState([]);
   const [profissao, setProfissao] = useState(() => {
     const salvo = localStorage.getItem('infoy_profissao');
@@ -100,7 +102,6 @@ export default function App() {
   const [avisoVozId, setAvisoVozId] = useState('');
   const recRef = useRef(null);
   const audioRef = useRef(null);
-  const chatScrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const pedidoInputRef = useRef(null);
   const previaInputRef = useRef(null);
@@ -112,11 +113,29 @@ export default function App() {
   }
 
   function abrirAba(id) {
-    if (id !== 'estudio' && id !== 'docs' && id !== 'prompt' && exigirLogin()) return;
+    if (id !== 'estudio' && id !== 'docs' && id !== 'prompt' && !usuario) {
+      setAbaPendente(id);
+      exigirLogin();
+      return;
+    }
     setAba(id);
   }
 
-  function sair() {
+  async function sair() {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = new AbortController();
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (recRef.current) {
+      try { recRef.current.stop(); } catch {}
+      recRef.current = null;
+    }
+    try {
+      await apiFetch('/auth/logout', { keepalive: true });
+    } catch {}
     setUsuario(null);
     setProjetos([]);
     setCodigoAtual('');
@@ -124,6 +143,15 @@ export default function App() {
     setPedido('');
     setImagensAnexas([]);
     setMensagens(MENSAGEM_INICIAL);
+    setEnviando(false);
+    setStatusStream('');
+    setAgentes([]);
+    setProgressoSegundos(0);
+    setProgressoTokens(0);
+    setStatusVoz('');
+    setOuvindo(false);
+    setMostrarAuth(false);
+    setAbaPendente(null);
     setAba('prompt');
   }
 
@@ -170,8 +198,8 @@ export default function App() {
       const digitando = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        pedidoInputRef.current?.focus();
         setAba('prompt');
+        setTimeout(() => pedidoInputRef.current?.focus(), 0);
         return;
       }
       if (e.key === '/' && !digitando) {
@@ -187,18 +215,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [enviando]);
 
-  useEffect(() => {
-    if (chatScrollRef.current) {
-      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
-    }
-  }, [mensagens, statusStream]);
-
   async function falarTexto(texto) {
     if (!vozAtiva) return;
     const falavel = limparCodigoParaFala(texto);
     if (!falavel) return;
 
-    if (idiomaVoz === 'pt-BR' && generoVoz === 'masculina') {
+    if (usuario && idiomaVoz === 'pt-BR' && generoVoz === 'masculina') {
       try {
         // Token agora disponível via request.headers.cookie automaticamente
         const resp = await fetch('/api/assistente/falar', {
@@ -384,6 +406,7 @@ export default function App() {
       return;
     }
     if (ouvindo && recRef.current) {
+      recRef.current.__infoyCancelado = true;
       recRef.current.stop();
       setOuvindo(false);
       setStatusVoz('');
@@ -433,8 +456,9 @@ export default function App() {
     };
 
     rec.onend = () => {
+      recRef.current = null;
       setOuvindo(false);
-      if (textoFinal.trim()) {
+      if (!rec.__infoyCancelado && textoFinal.trim()) {
         setStatusVoz('');
         enviarPedido(textoFinal.trim());
       }
@@ -447,6 +471,16 @@ export default function App() {
       setOuvindo(false);
       setStatusVoz('⚠️ Não foi possível iniciar o microfone. Tente clicar novamente.');
     }
+  }
+
+  function alternarMicAtivo() {
+    if (micAtivo && recRef.current && ouvindo) {
+      recRef.current.__infoyCancelado = true;
+      recRef.current.stop();
+      setOuvindo(false);
+      setStatusVoz('');
+    }
+    setMicAtivo((m) => !m);
   }
 
   async function carregarProjetoNoEstudio(pid) {
@@ -549,12 +583,13 @@ export default function App() {
     if (!usuario) {
       const imgsEnviar = [...imagensAnexas];
       const codigo = gerarCodigoOffline(promptFinal);
+      const avisoOffline = '💻 [Modo offline] Criei uma prévia local no Preview. Faça login para usar a IA real e salvar na INfoY Git Própria.';
       setMensagens((m) => [
         ...m,
         { role: 'user', texto: promptFinal, imagens: imgsEnviar },
         {
           role: 'ia',
-          texto: '💻 [Modo offline] Criei uma prévia local no Preview. Faça login para usar a IA real e salvar na INfoY Git Própria.',
+          texto: avisoOffline,
           selo: '✅ SELO LOCAL INfoY',
           motor: 'offline-local',
         },
@@ -563,6 +598,8 @@ export default function App() {
       setImagensAnexas([]);
       setCodigoAtual(codigo);
       setAbaDireita('preview');
+      setStatusStream('');
+      falarTexto(avisoOffline);
       return;
     }
 
@@ -582,8 +619,8 @@ export default function App() {
     setProgressoTokens(0);
     setStatusStream('Conectando ao motor...');
 
+    let textoFinal = '';
     try {
-      let textoFinal = '';
       await apiStream(
         '/api/criar/stream',
         {
@@ -638,14 +675,32 @@ export default function App() {
         },
         abortControllerRef.current.signal,
       );
-      const proj = await apiFetch('/api/projetos');
-      setProjetos(proj.projetos || []);
+      try {
+        const proj = await apiFetch('/api/projetos');
+        setProjetos(proj.projetos || []);
+      } catch {}
     } catch (err) {
       if (err.name !== 'AbortError') {
         setStatusStream('');
-        setMensagens((prev) =>
-          prev.map((item, idx) => (idx === idxIa ? { ...item, texto: `⚠️ ${err.message}`, streaming: false } : item)),
-        );
+        if (!textoFinal && err.message === 'Sem ligação com o servidor. Verifique a internet.') {
+          const codigoOffline = gerarCodigoOffline(promptFinal);
+          const avisoOffline = '⚠️ Sem ligação com o servidor. Usei o modo offline e criei uma prévia local no Preview.';
+          setMensagens((prev) =>
+            prev.map((item, idx) =>
+              idx === idxIa
+                ? { ...item, texto: avisoOffline, selo: '✅ SELO LOCAL INfoY', motor: 'offline-local', streaming: false }
+                : item,
+            ),
+          );
+          setAgentes([]);
+          setCodigoAtual(codigoOffline);
+          setAbaDireita('preview');
+          falarTexto(avisoOffline);
+        } else {
+          setMensagens((prev) =>
+            prev.map((item, idx) => (idx === idxIa ? { ...item, texto: `⚠️ ${err.message}`, streaming: false } : item)),
+          );
+        }
       }
     } finally {
       abortControllerRef.current = new AbortController();
@@ -732,15 +787,7 @@ export default function App() {
           <button className="btn-ghost" onClick={() => gravarBiometriaVoz('verificar')} disabled={gravandoVozId} title="Testar reconhecimento vocal">
             🔐 Voz ID
           </button>
-          <button
-            className="btn-ghost"
-            onClick={() => {
-              setMicAtivo((m) => {
-                if (m && recRef.current && ouvindo) recRef.current.stop();
-                return !m;
-              });
-            }}
-          >
+          <button className="btn-ghost" onClick={alternarMicAtivo}>
             {micAtivo ? '🎤 Mic ON' : '🚫 Mic OFF'}
           </button>
           <button
@@ -861,83 +908,16 @@ export default function App() {
                 </div>
               )}
 
-              <div ref={chatScrollRef} style={{ height: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, padding: 10, background: 'var(--input)', borderRadius: 12 }}>
-                {mensagens.map((m, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                      maxWidth: '90%',
-                      padding: '10px 14px',
-                      borderRadius: 14,
-                      background: m.role === 'user' ? 'var(--orange)' : 'var(--bolha-ia)',
-                      border: m.role === 'ia' ? '1px solid var(--border)' : 'none',
-                      whiteSpace: 'pre-wrap',
-                      fontSize: 13.5,
-                    }}
-                  >
-                    {(m.selo || m.motor) && (
-                      <div style={{ fontSize: 11, color: 'var(--amarelo)', marginBottom: 4, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        {m.selo && <span>{m.selo}</span>}
-                        {m.motor && <span style={{ color: 'var(--info)' }}>• {m.motor}</span>}
-                      </div>
-                    )}
-                    {m.imagens?.length > 0 && (
-                      <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                        {m.imagens.map((img, idx) => (
-                          <img key={idx} src={img} alt="Anexo" style={{ maxHeight: 90, borderRadius: 8, border: '1px solid var(--text)fff33' }} />
-                        ))}
-                      </div>
-                    )}
-                    {m.texto || (m.streaming ? '⏳ Pensando...' : '')}
-                    {m.fontes?.length > 0 && (
-                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--text)fff1a', fontSize: 11.5, color: 'var(--info)' }}>
-                        <b>🔍 Fontes consultadas:</b>
-                        {m.fontes.map((f, idx) => (
-                          <div key={idx}>
-                            <a href={f.url} target="_blank" rel="noreferrer" style={{ color: 'var(--info)' }}>
-                              • {f.titulo}
-                            </a>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <ListaMensagens mensagens={mensagens} altura={340} maxWidth="90%" />
 
-              {statusStream && (
-                <div style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, background: 'var(--surface-2)', color: 'var(--info)', border: '1px solid #3b82f644' }}>
-                  {statusStream}
-                </div>
-              )}
-
-              {enviando && (
-                <div style={{ padding: '8px 10px', borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>
-                    <span>⏳ {progressoTokens > 0 ? 'Gerando resposta...' : 'Conectando ao motor...'}</span>
-                    <span>{progressoSegundos}s • ~{Math.max(1, Math.ceil(progressoTokens / 4))} tok</span>
-                  </div>
-                  <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'var(--border)', overflow: 'hidden' }}>
-                    <div style={{
-                      width: progressoTokens > 0 ? '70%' : '30%',
-                      height: '100%',
-                      background: 'linear-gradient(90deg, var(--orange), #ff8a3d)',
-                      transition: 'width 0.5s ease',
-                    }} />
-                  </div>
-                </div>
-              )}
-
-              {agentes.length > 0 && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {agentes.map((a, idx) => (
-                    <span key={idx} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 999, background: '#132a1c', color: 'var(--ok-texto)', border: '1px solid #22c55e44' }}>
-                      {a.nome}: {a.status}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <ProgressoIA
+                statusStream={statusStream}
+                enviando={enviando}
+                progressoSegundos={progressoSegundos}
+                progressoTokens={progressoTokens}
+                agentes={agentes}
+                vazio={null}
+              />
 
               {statusVoz && (
                 <div style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, background: '#1b162a', color: 'var(--aviso)', border: '1px solid #f59e0b44' }}>
@@ -1126,11 +1106,18 @@ export default function App() {
       </main>
       {mostrarAuth && !usuario && (
         <AuthScreen
-          onClose={() => setMostrarAuth(false)}
+          onClose={() => {
+            setMostrarAuth(false);
+            setAbaPendente(null);
+          }}
           onSuccess={(u) => {
             setUsuario(u);
             setMostrarAuth(false);
             carregarPerfil();
+            if (abaPendente) {
+              setAba(abaPendente);
+              setAbaPendente(null);
+            }
           }}
         />
       )}

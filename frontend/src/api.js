@@ -50,6 +50,7 @@ export async function apiFetch(path, options = {}) {
       },
       body: corpoParaEnvio(options.body),
       credentials: 'include',
+      keepalive: options.keepalive === true,
     });
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
