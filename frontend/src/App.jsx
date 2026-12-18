@@ -316,7 +316,6 @@ export default function App() {
       return;
     }
     if (file.type.startsWith('audio/')) {
-      if (exigirLogin()) return;
       setStatusStream('🎧 Transcrevendo áudio com FFmpeg + Whisper local...');
       const reader = new FileReader();
       reader.onload = async () => {
@@ -498,19 +497,25 @@ export default function App() {
 
   async function aprovarIniciarProjeto(e) {
     e.preventDefault();
-    if (exigirLogin()) return;
     if (!novoProjNome.trim()) return;
     try {
       const res = await apiFetch('/api/projetos/iniciar', {
         method: 'POST',
         body: JSON.stringify({ nome: novoProjNome.trim(), pasta_destino: novoProjPasta.trim() }),
       });
-      setProjetoIdAtivo(String(res.projeto.id));
-      setCodigoAtual(res.projeto.codigo);
+      setProjetoIdAtivo(res.projeto.id ? String(res.projeto.id) : '');
+      setCodigoAtual(res.projeto.codigo || '');
+      setAbaDireita('preview');
       setMostrarNovoProj(false);
-      setAvisoEditor(`📁 Pasta aprovada e criada: ${res.projeto.pasta}`);
-      const proj = await apiFetch('/api/projetos');
-      setProjetos(proj.projetos || []);
+      setAvisoEditor(
+        res.projeto.id
+          ? `📁 Pasta aprovada e criada: ${res.projeto.pasta}`
+          : '📁 Prévia criada sem salvar. Faça login para gravar o projeto.',
+      );
+      if (usuario) {
+        const proj = await apiFetch('/api/projetos');
+        setProjetos(proj.projetos || []);
+      }
     } catch (err) {
       setAvisoEditor(`⚠️ ${err.message}`);
     }
@@ -577,29 +582,6 @@ export default function App() {
     const promptFinal = texto || 'Analise esta imagem em detalhes e diga o que vê e o próximo passo.';
     if (promptFinal.toUpperCase().includes('PAUSA') && window.speechSynthesis) {
       window.speechSynthesis.cancel();
-    }
-
-    if (!usuario) {
-      const imgsEnviar = [...imagensAnexas];
-      const codigo = gerarCodigoOffline(promptFinal);
-      const avisoOffline = '💻 [Modo offline] Criei uma prévia local no Preview. Faça login para usar a IA real e salvar na INfoY Git Própria.';
-      setMensagens((m) => [
-        ...m,
-        { role: 'user', texto: promptFinal, imagens: imgsEnviar },
-        {
-          role: 'ia',
-          texto: avisoOffline,
-          selo: '✅ SELO LOCAL INfoY',
-          motor: 'offline-local',
-        },
-      ]);
-      setPedido('');
-      setImagensAnexas([]);
-      setCodigoAtual(codigo);
-      setAbaDireita('preview');
-      setStatusStream('');
-      falarTexto(avisoOffline);
-      return;
     }
 
     const historicoRecente = mensagens.slice(-8).map((m) => ({ role: m.role, texto: m.texto }));
@@ -674,16 +656,19 @@ export default function App() {
         },
         abortControllerRef.current.signal,
       );
-      try {
-        const proj = await apiFetch('/api/projetos');
-        setProjetos(proj.projetos || []);
-      } catch {}
+      if (usuario) {
+        try {
+          const proj = await apiFetch('/api/projetos');
+          setProjetos(proj.projetos || []);
+        } catch {}
+      }
     } catch (err) {
       if (err.name !== 'AbortError') {
         setStatusStream('');
-        if (!textoFinal && err.message === 'Sem ligação com o servidor. Verifique a internet.') {
+        const semAcesso = err.message === 'Sem ligação com o servidor. Verifique a internet.' || /faça login/i.test(err.message);
+        if (!textoFinal && semAcesso) {
           const codigoOffline = gerarCodigoOffline(promptFinal);
-          const avisoOffline = '⚠️ Sem ligação com o servidor. Usei o modo offline e criei uma prévia local no Preview.';
+          const avisoOffline = '⚠️ IA indisponível agora. Criei uma prévia local no Preview.';
           setMensagens((prev) =>
             prev.map((item, idx) =>
               idx === idxIa
