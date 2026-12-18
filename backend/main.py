@@ -1,6 +1,7 @@
 """API Principal FastAPI da INfoY IA — Porta exclusiva 43129 | Banco PostgreSQL 18 (porta 43153)."""
 import asyncio
 import base64
+import html
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -61,6 +62,16 @@ async def usuario_atual(authorization: str = Header(default="")) -> dict:
     if not user:
         raise HTTPException(status_code=401, detail="Usuário não encontrado.")
     return user
+
+
+async def usuario_opcional(authorization: str = Header(default="")) -> dict | None:
+    token = authorization.replace("Bearer ", "").strip()
+    if not token:
+        return None
+    dados = auth_bvc.decodificar_token(token)
+    if not dados:
+        return None
+    return await auth_bvc.buscar_usuario_por_id(int(dados["sub"]))
 
 
 class CadastroReq(BaseModel):
@@ -213,7 +224,7 @@ async def api_bvc_pix_simular(pacote: str = "popular", user: dict = Depends(usua
 
 
 @app.post("/api/criar")
-async def api_criar(req: CriarReq, user: dict = Depends(usuario_atual)):
+async def api_criar(req: CriarReq, user: dict | None = Depends(usuario_opcional)):
     return await orquestrador.executar_fabrica(
         user,
         req.pedido,
@@ -229,7 +240,7 @@ async def api_criar(req: CriarReq, user: dict = Depends(usuario_atual)):
 
 
 @app.post("/api/criar/stream")
-async def api_criar_stream(req: CriarReq, user: dict = Depends(usuario_atual)):
+async def api_criar_stream(req: CriarReq, user: dict | None = Depends(usuario_opcional)):
     return StreamingResponse(
         orquestrador.executar_fabrica_stream(
             user,
@@ -280,14 +291,17 @@ async def api_projetos(user: dict = Depends(usuario_atual)):
 
 
 @app.post("/api/projetos/iniciar")
-async def api_iniciar_projeto(req: IniciarProjetoReq, user: dict = Depends(usuario_atual)):
+async def api_iniciar_projeto(req: IniciarProjetoReq, user: dict | None = Depends(usuario_opcional)):
     import json
     nome_limpo = (req.nome or "Projeto INfoY").strip()[:60]
+    nome_html = html.escape(nome_limpo)
     slug = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in nome_limpo).strip("_") or "projeto"
-    destino_str = (req.pasta_destino or "").strip() or str(Path.home() / "Documents" / "INfoY_Projetos" / slug)
+    destino_str = (req.pasta_destino or "").strip()[:240] or str(Path.home() / "Documents" / "INfoY_Projetos" / slug)
+    html_inicial = f"<!DOCTYPE html><html lang='pt-BR'><head><meta charset='UTF-8'><title>{nome_html}</title></head><body style='font-family:sans-serif;background:#090910;color:#fff;padding:32px'><h1>{nome_html}</h1><p>Projeto iniciado na INfoY IA.</p></body></html>"
+    if not user:
+        return {"ok": True, "projeto": {"id": None, "nome": nome_limpo, "pasta": destino_str, "codigo": html_inicial}}
     pasta = Path(destino_str).expanduser()
     pasta.mkdir(parents=True, exist_ok=True)
-    html_inicial = f"<!DOCTYPE html><html lang='pt-BR'><head><meta charset='UTF-8'><title>{nome_limpo}</title></head><body style='font-family:sans-serif;background:#090910;color:#fff;padding:32px'><h1>{nome_limpo}</h1><p>Projeto iniciado na INfoY IA.</p></body></html>"
     (pasta / "index.html").write_text(html_inicial, encoding="utf-8")
     assert config.db_pool is not None
     async with config.db_pool.connection() as conn:
@@ -377,7 +391,7 @@ def _decodificar_b64_midia(dados_b64: str) -> bytes:
 
 
 @app.post("/api/midia/transcrever")
-async def api_midia_transcrever(req: MidiaReq, user: dict = Depends(usuario_atual)):
+async def api_midia_transcrever(req: MidiaReq):
     try:
         raw = _decodificar_b64_midia(req.dados_b64)
     except Exception:

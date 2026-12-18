@@ -24,7 +24,7 @@ def _precisa_preview_html(pedido: str) -> bool:
 
 
 async def _preparar_contexto(
-    usuario: dict,
+    usuario: dict | None,
     pedido: str,
     profissao: str,
     assistente_nome: str | None,
@@ -36,7 +36,8 @@ async def _preparar_contexto(
 ) -> dict:
     from .assistente_local import normalizar_persona
 
-    prefs = usuario.get("preferencias") or {}
+    prefs = (usuario or {}).get("preferencias") or {}
+    usuario_id = usuario["id"] if usuario else None
     persona = normalizar_persona(assistente_nome or prefs.get("assistente_nome") or "INfoY IA")
     motor_llm = (modo_llm or prefs.get("modo_llm") or config.settings.LLM_PROVIDER).lower()
     comando = detectar_comando_oficial(pedido)
@@ -57,7 +58,7 @@ async def _preparar_contexto(
 
     triagem = validar_pedido_seguro(pedido)
     if not triagem.aprovado:
-        await _registrar_auditoria(usuario["id"], "bloqueio_entrada", "bloqueio", triagem.motivo)
+        await _registrar_auditoria(usuario_id, "bloqueio_entrada", "bloqueio", triagem.motivo)
         return {
             "encerrado": True,
             "payload": {
@@ -72,7 +73,7 @@ async def _preparar_contexto(
         }
 
     if comando == "ESQUECE ISSO":
-        apagadas = await memoria.esquecer_memorias(usuario["id"])
+        apagadas = await memoria.esquecer_memorias(usuario["id"]) if usuario else 0
         return {
             "encerrado": True,
             "payload": {
@@ -91,7 +92,7 @@ async def _preparar_contexto(
     if modo_economico and not comando:
         comando = "MODO RÁPIDO"
 
-    mems = await memoria_vetorial.buscar_memorias_relevantes(usuario["id"], pedido, limite=2 if modo_economico else 4)
+    mems = await memoria_vetorial.buscar_memorias_relevantes(usuario["id"], pedido, limite=2 if modo_economico else 4) if usuario else []
     contexto_mem = " | ".join(m["conteudo"][:100 if modo_economico else 140] for m in mems)
 
     cerebros_ids = escolher_cerebros(pedido, comando)
@@ -132,7 +133,7 @@ async def _preparar_contexto(
 
 
 async def _finalizar_entrega(
-    usuario: dict,
+    usuario: dict | None,
     pedido: str,
     projeto_id: int | None,
     ctx: dict,
@@ -141,9 +142,11 @@ async def _finalizar_entrega(
     motor_usado: str,
     tokens_usados: int = 0,
 ) -> dict:
+    usuario_id = usuario["id"] if usuario else None
+    usuario_id_ou_anon = usuario_id if usuario else "anon"
     auditoria = auditar_conteudo_gerado(texto_resposta + "\n" + (codigo_gerado or ""))
     if not auditoria.aprovado:
-        await _registrar_auditoria(usuario["id"], "bloqueio_saida", auditoria.severidade, auditoria.motivo)
+        await _registrar_auditoria(usuario_id, "bloqueio_saida", auditoria.severidade, auditoria.motivo)
         return {
             "ok": False,
             "bloqueado": True,
@@ -157,7 +160,7 @@ async def _finalizar_entrega(
     nota_qualidade = 94 if codigo_gerado else 90
     selo = "🏆 SELO OURO INfoY" if nota_qualidade >= 85 else "✅ SELO PRATA INfoY"
 
-    if not ctx["nao_salvar"]:
+    if usuario and not ctx["nao_salvar"]:
         await memoria.salvar_memoria(usuario["id"], f"Usuário: {pedido[:220]}", camada=ctx["camada"], categoria="prompt")
         if texto_resposta and ctx["camada"] != "regra":
             await memoria.salvar_memoria(
@@ -174,8 +177,8 @@ async def _finalizar_entrega(
         )
 
     git_info = None
-    pid_final = projeto_id
-    if codigo_gerado:
+    pid_final = projeto_id if usuario else None
+    if codigo_gerado and usuario:
         pid_final = await _garantir_projeto_e_salvar(usuario["id"], projeto_id, pedido, codigo_gerado)
         git_info = await git_proprio.salvar_versao(
             projeto_id=pid_final,
@@ -187,9 +190,9 @@ async def _finalizar_entrega(
         await _sincronizar_pasta_local(pid_final, codigo_gerado)
 
     custo_total_bvc = sum(CEREBROS[c]["custo_bvc"] for c in ctx["cerebros_ids"] if c in CEREBROS)
-    hash_certificado = "0x" + hashlib.sha256(f"{usuario['id']}:{pedido}:{nota_qualidade}".encode()).hexdigest()[:24]
+    hash_certificado = "0x" + hashlib.sha256(f"{usuario_id_ou_anon}:{pedido}:{nota_qualidade}".encode()).hexdigest()[:24]
     cashback_bvc = 2.0 if codigo_gerado else 0.0
-    saldo_atualizado = await _movimentar_bvc_criacao(usuario, custo_total_bvc, cashback_bvc, pedido, hash_certificado)
+    saldo_atualizado = await _movimentar_bvc_criacao(usuario, custo_total_bvc, cashback_bvc, pedido, hash_certificado) if usuario else 0.0
 
     agentes_status = [
         {"nome": CEREBROS[c]["nome"], "status": "concluido", "progresso": 100}
@@ -198,7 +201,7 @@ async def _finalizar_entrega(
     ] + [
         {"nome": "🧪 Testador", "status": "concluido", "progresso": 100},
         {"nome": "💾 Git Próprio", "status": "concluido" if git_info else "standby", "progresso": 100},
-        {"nome": "🧠 Memória", "status": "privado" if ctx["nao_salvar"] else "concluido", "progresso": 100},
+        {"nome": "🧠 Memória", "status": "privado" if ctx["nao_salvar"] else ("concluido" if usuario else "standby"), "progresso": 100},
     ]
 
     return {
@@ -235,7 +238,7 @@ def _gerar_resposta_offline_unificada(pedido: str, profissao: str, ctx: dict) ->
 
 
 async def executar_fabrica(
-    usuario: dict,
+    usuario: dict | None,
     pedido: str,
     projeto_id: int | None = None,
     profissao: str = "geral",
@@ -267,7 +270,7 @@ async def executar_fabrica(
 
 
 async def executar_fabrica_stream(
-    usuario: dict,
+    usuario: dict | None,
     pedido: str,
     projeto_id: int | None = None,
     profissao: str = "geral",
