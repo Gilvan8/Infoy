@@ -400,16 +400,18 @@ app.get('/api/projetos/:id', (req, res) => {
   });
 });
 
-// POST /api/projetos/iniciar - iniciar novo projeto
+// POST /api/projetos/iniciar - iniciar novo projeto (sem login, apenas prévia)
 app.post('/api/projetos/iniciar', (req, res) => {
   const { nome, pasta_destino } = req.body;
   const user = usuarioDoToken(req);
   const titulo = String(nome || 'Novo Projeto').slice(0, 80);
+  const pasta = String(pasta_destino || '').trim().slice(0, 240) || `Documentos\\INfoY_Projetos\\${titulo.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${titulo}</title></head><body style="font-family:system-ui,sans-serif;background:#090910;color:#fff;padding:32px"><h1>${titulo}</h1><p>Projeto iniciado na INfoY IA.</p></body></html>`;
-  const projeto = salvarProjeto(user?.id || 0, titulo, html);
-  projeto.pasta = pasta_destino || `Documentos\\INfoY_Projetos\\${titulo.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-  salvarProjetos();
-
+  if (!user) {
+    return res.json({ ok: true, projeto: { id: null, nome: titulo, pasta, codigo: html } });
+  }
+  const projeto = salvarProjeto(user.id, titulo, html);
+  projeto.pasta = pasta;
   return res.json({ ok: true, projeto: { id: projeto.id, nome: projeto.nome, pasta: projeto.pasta, codigo: projeto.codigo } });
 });
 
@@ -422,10 +424,13 @@ app.post('/api/criar', (req, res) => {
 
   const user = usuarioDoToken(req);
   const codigoHtml = gerarCodigoOffline(String(pedido));
-  const projeto = salvarProjeto(user?.id || 0, String(pedido).slice(0, 80), codigoHtml);
+  if (!user) {
+    return res.json({ ok: true, resposta: `Pedido recebido: ${pedido}`, codigo: codigoHtml, projeto_id: null, versao: null });
+  }
+  const projeto = salvarProjeto(user.id, String(pedido).slice(0, 80), codigoHtml);
   const versao = salvarVersaoMock({
     projetoId: projeto.id,
-    usuarioId: user?.id || 0,
+    usuarioId: user.id,
     arquivos: { 'index.html': codigoHtml },
     descricao: `Criação: ${String(pedido).slice(0, 90)}`,
     autor: 'INfoY IA',
@@ -473,11 +478,12 @@ app.post('/api/criar/stream', async (req, res) => {
       ? `💻 [Modo local] Criei uma prévia de "${pedido}" no Preview.`
       : `Pedido recebido: ${pedido}`;
   const codigoFinal = querCodigo || !querPesquisa ? gerarCodigoOffline(pedido) : null;
-  const projeto = codigoFinal ? salvarProjeto(user?.id || 0, pedido.slice(0, 80), codigoFinal, projetoId) : null;
+  const projetoBase = user && projetoId ? projetoDoUsuario(user, projetoId) : null;
+  const projeto = codigoFinal && user ? salvarProjeto(user.id, pedido.slice(0, 80), codigoFinal, projetoBase?.id) : null;
   if (projeto && codigoFinal) {
     salvarVersaoMock({
       projetoId: projeto.id,
-      usuarioId: user?.id || 0,
+      usuarioId: user.id,
       arquivos: { 'index.html': codigoFinal },
       descricao: `Criação no chat: ${pedido.slice(0, 90)}`,
       autor: 'INfoY IA',
@@ -507,7 +513,7 @@ app.post('/api/criar/stream', async (req, res) => {
         fontes_web: fontes,
         projeto_id: projeto?.id || null,
         tokens_usados: Math.max(1, Math.ceil((pedido.length + texto.length) / 4)),
-        saldo_bvc: user?.saldo_bvc ?? 100,
+        saldo_bvc: user?.saldo_bvc ?? 0,
       });
       res.end();
     }, 400);
@@ -553,8 +559,6 @@ app.post('/api/assistente/falar', (req, res) => {
 });
 
 app.post('/api/midia/transcrever', (req, res) => {
-  const user = exigirUsuarioMock(req, res);
-  if (!user) return;
   if (!req.body?.dados_b64) return res.status(400).json({ ok: false, erro: 'Áudio inválido.' });
   return res.json({
     ok: true,
