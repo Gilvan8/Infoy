@@ -4,7 +4,8 @@ import { SKILLS, montarTextoSkill } from './skills';
 import { gerarCodigoOffline } from './offlineTemplates';
 import AuthScreen from './components/AuthScreen';
 import PromptPage from './components/PromptPage';
-import { ListaMensagens, ProgressoIA } from './components/ChatCompartilhado';
+import { AvisoVoz, ListaMensagens, ProgressoIA } from './components/ChatCompartilhado';
+const ABAS_LIVRES = new Set(['prompt', 'estudio', 'docs']);
 const EvolucaoAdminTab = React.lazy(() => import('./components/EvolucaoAdminTab'));
 const GitTimelineTab = React.lazy(() => import('./components/GitTimelineTab'));
 const MarketplaceAfiliadoTab = React.lazy(() => import('./components/MarketplaceAfiliadoTab'));
@@ -57,7 +58,7 @@ export default function App() {
     if (salvo) return salvo;
     return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
   });
-    const [aba, setAba] = useState('prompt');
+  const [aba, setAba] = useState('prompt');
   const [abaPendente, setAbaPendente] = useState(null);
   const [areas, setAreas] = useState([]);
   const [profissao, setProfissao] = useState(() => {
@@ -113,7 +114,7 @@ export default function App() {
   }
 
   function abrirAba(id) {
-    if (id !== 'estudio' && id !== 'docs' && id !== 'prompt' && !usuario) {
+    if (!usuario && !ABAS_LIVRES.has(id)) {
       setAbaPendente(id);
       exigirLogin();
       return;
@@ -156,7 +157,6 @@ export default function App() {
   }
 
   async function carregarPerfil() {
-    // Token agora vem via cookie httpOnly; credentials: 'include' envia automaticamente
     try {
       const reg = await apiFetch('/reg');
       setAreas(reg.especialidades?.areas || []);
@@ -222,7 +222,6 @@ export default function App() {
 
     if (usuario && idiomaVoz === 'pt-BR' && generoVoz === 'masculina') {
       try {
-        // Token agora disponível via request.headers.cookie automaticamente
         const resp = await fetch('/api/assistente/falar', {
           method: 'POST',
           credentials: 'include',
@@ -308,8 +307,8 @@ export default function App() {
               resolve(canvas.toDataURL('image/jpeg', 0.82));
             };
           });
-        Promise.all([cap(0.2)]).then((frames) => {
-          setImagensAnexas((prev) => [...prev.slice(-2), ...frames]);
+        cap(0.2).then((frame) => {
+          setImagensAnexas((prev) => [...prev.slice(-2), frame]);
           setStatusStream('🎞️ Quadro do vídeo anexado! Envie sua pergunta.');
           URL.revokeObjectURL(url);
         });
@@ -919,11 +918,7 @@ export default function App() {
                 vazio={null}
               />
 
-              {statusVoz && (
-                <div style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, background: '#1b162a', color: 'var(--aviso)', border: '1px solid #f59e0b44' }}>
-                  {statusVoz}
-                </div>
-              )}
+              <AvisoVoz texto={statusVoz} />
 
               {imagensAnexas.length > 0 && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

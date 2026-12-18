@@ -1,5 +1,5 @@
 import React from 'react';
-import { ListaMensagens, ProgressoIA } from './ChatCompartilhado';
+import { AvisoVoz, ListaMensagens, ProgressoIA } from './ChatCompartilhado';
 
 const COMANDOS_RAPIDOS = ['CRIA PRA MIM', 'MODO RÁPIDO', 'MODO DETALHADO', 'MODO VENDAS', 'MODO ESTUDO', 'PAUSA'];
 
@@ -26,8 +26,6 @@ export default function PromptPage({
   onArquivo,
   onBaixar,
 }) {
-  const ultimaIa = [...mensagens].reverse().find((m) => m.role === 'ia');
-
   function enviar(e) {
     e?.preventDefault();
     onEnviar();
@@ -46,13 +44,9 @@ export default function PromptPage({
         <div className="glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--orange)' }}>💬 Conversa e saída</div>
 
-          <ListaMensagens mensagens={mensagens} altura={360} maxWidth="92%" />
+          <ListaMensagens mensagens={mensagens} />
 
-          {statusVoz && (
-            <div style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, background: '#1b162a', color: 'var(--aviso)', border: '1px solid #f59e0b44' }}>
-              {statusVoz}
-            </div>
-          )}
+          <AvisoVoz texto={statusVoz} />
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {COMANDOS_RAPIDOS.map((c) => (
@@ -133,7 +127,6 @@ export default function PromptPage({
               progressoSegundos={progressoSegundos}
               progressoTokens={progressoTokens}
               agentes={agentes}
-              ultimaIa={ultimaIa}
             />
           </div>
 

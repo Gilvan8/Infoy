@@ -58,16 +58,25 @@ export function ListaMensagens({ mensagens, altura = 360, maxWidth = '92%' }) {
   );
 }
 
+export function AvisoVoz({ texto }) {
+  if (!texto) return null;
+  return (
+    <div style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, background: '#1b162a', color: 'var(--aviso)', border: '1px solid #f59e0b44' }}>
+      {texto}
+    </div>
+  );
+}
+
 export function ProgressoIA({
   statusStream,
   enviando,
   progressoSegundos,
   progressoTokens,
   agentes = [],
-  ultimaIa,
   vazio = 'Aguardando seu pedido.',
 }) {
   const textoStatus = statusStream || (enviando ? '⏳ Processando seu pedido...' : vazio);
+  const tokensEstimados = Math.ceil(progressoTokens / 4);
 
   return (
     <>
@@ -80,7 +89,7 @@ export function ProgressoIA({
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>
             <span>⏳ {progressoTokens > 0 ? 'Gerando resposta...' : 'Conectando ao motor...'}</span>
-            <span>{progressoSegundos}s • ~{Math.max(1, Math.ceil(progressoTokens / 4))} tok</span>
+            <span>{progressoSegundos}s{tokensEstimados > 0 ? ` • ~${tokensEstimados} tok` : ''}</span>
           </div>
           <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'var(--border)', overflow: 'hidden' }}>
             <div style={{ width: progressoTokens > 0 ? '70%' : '30%', height: '100%', background: 'linear-gradient(90deg, var(--orange), #ff8a3d)', transition: 'width 0.5s ease' }} />
@@ -94,11 +103,6 @@ export function ProgressoIA({
               {a.nome}: {a.status}
             </span>
           ))}
-        </div>
-      )}
-      {ultimaIa && (
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-          Último resultado: {ultimaIa.selo || 'sem selo'} {ultimaIa.motor ? `• ${ultimaIa.motor}` : ''}
         </div>
       )}
     </>
