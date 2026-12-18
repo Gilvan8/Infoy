@@ -268,14 +268,38 @@ test('POST /api/uso/registrar conta visita sem IP, sem cookie', async () => {
   assert.equal(dados.origens['infoy-ia.gilvan9.workers.dev'], 1);
 });
 
-test('POST /api/criar exige login (401 sem cookie)', async () => {
-  const { env } = criarAmbiente();
+test('POST /api/criar sem login gera prévia sem salvar projeto', async () => {
+  const { env, db } = criarAmbiente();
   const w = await modulo();
   const res = await w.fetch(requisicao('/api/criar', {
     metodo: 'POST',
     corpo: { pedido: 'crie um site simples' },
   }), env, {});
-  assert.equal(res.status, 401);
+  assert.equal(res.status, 200);
+  const corpo = await res.json();
+  assert.equal(corpo.ok, true);
+  assert.match(corpo.codigo || '', /<html/i);
+  assert.equal(corpo.projeto_id, null);
+  assert.equal(corpo.saldo_bvc, 0);
+  const n = db.prepare('SELECT COUNT(*) AS n FROM projetos').get();
+  assert.equal(Number(n.n), 0);
+  const versoes = db.prepare('SELECT COUNT(*) AS n FROM versoes_git').get();
+  assert.equal(Number(versoes.n), 0);
+});
+
+test('POST /api/projetos/iniciar sem login gera prévia sem salvar projeto', async () => {
+  const { env, db } = criarAmbiente();
+  const w = await modulo();
+  const res = await w.fetch(requisicao('/api/projetos/iniciar', {
+    metodo: 'POST',
+    corpo: { nome: 'Meu Site' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  const corpo = await res.json();
+  assert.equal(corpo.projeto.id, null);
+  assert.match(corpo.projeto.codigo || '', /Meu Site/);
+  const n = db.prepare('SELECT COUNT(*) AS n FROM projetos').get();
+  assert.equal(Number(n.n), 0);
 });
 
 test('POST /api/criar com pedido bloqueado retorna 403', async () => {

@@ -235,11 +235,15 @@ async function extrairTokenRequest(request, env) {
   return null;
 }
 
-async function usuarioAtual(request, env) {
+async function usuarioOpcional(request, env) {
   const payload = await extrairTokenRequest(request, env);
-  if (!payload) throw new HttpError(401, 'Faça login para acessar a INfoY IA.');
-  const row = await env.DB.prepare('SELECT * FROM usuarios WHERE id = ?').bind(Number(payload.sub)).first();
-  if (!row) throw new HttpError(401, 'Usuário não encontrado.');
+  if (!payload) return null;
+  return (await env.DB.prepare('SELECT * FROM usuarios WHERE id = ?').bind(Number(payload.sub)).first()) || null;
+}
+
+async function usuarioAtual(request, env) {
+  const row = await usuarioOpcional(request, env);
+  if (!row) throw new HttpError(401, 'Faça login para acessar a INfoY IA.');
   return row;
 }
 
@@ -435,9 +439,12 @@ async function handleIniciarProjeto(request, env, user) {
   const b = await request.json().catch(() => ({}));
   const nome = String(b.nome || 'Projeto INfoY').trim().slice(0, 60) || 'Projeto INfoY';
   const slug = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'projeto';
-  const pasta = String(b.pasta_destino || '').trim() || `edge://infoy/projetos/${slug}`;
+  const pasta = String(b.pasta_destino || '').trim().slice(0, 240) || `edge://infoy/projetos/${slug}`;
   const nomeSeguro = escaparHtml(nome);
   const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${nomeSeguro}</title></head><body style="font-family:system-ui,sans-serif;background:#090910;color:#fff;padding:32px"><h1>${nomeSeguro}</h1><p>Projeto iniciado na INfoY IA.</p></body></html>`;
+  if (!user) {
+    return json({ ok: true, projeto: { id: null, nome, pasta, codigo: html } });
+  }
   const agora = iso();
   const res = await env.DB.prepare(
     "INSERT INTO projetos (usuario_id, nome, tipo, descricao, arquivos, git_remoto_url, selo_qualidade, nota_qualidade, criado_em, atualizado_em) VALUES (?, ?, 'site', ?, ?, ?, '🏆 SELO OURO INfoY', 90, ?, ?)",
@@ -761,6 +768,19 @@ function extrairCodigo(texto) {
   return html;
 }
 
+function auditarCodigoResposta(resposta) {
+  let codigo = extrairCodigo(resposta);
+  let aviso = '';
+  if (codigo) {
+    const aud = auditarConteudo(codigo);
+    if (!aud.aprovado) {
+      aviso = aud.motivo;
+      codigo = null;
+    }
+  }
+  return { codigo, aviso };
+}
+
 async function finalizarCriacao(env, user, body, resposta) {
   const pedido = String(body.pedido || '');
   const upper = pedido.toUpperCase();
@@ -777,15 +797,7 @@ async function finalizarCriacao(env, user, body, resposta) {
       .run();
   }
 
-  let codigo = extrairCodigo(resposta);
-  let aviso = '';
-  if (codigo) {
-    const aud = auditarConteudo(codigo);
-    if (!aud.aprovado) {
-      aviso = aud.motivo;
-      codigo = null;
-    }
-  }
+  let { codigo, aviso } = auditarCodigoResposta(resposta);
 
   let projetoId = body.projeto_id ? Number(body.projeto_id) : null;
   let versao = null;
@@ -823,9 +835,11 @@ async function finalizarCriacao(env, user, body, resposta) {
 
 async function verificarLimiteCriar(request, env, user) {
   if (!env.RATE_LIMITER) return;
-  const chaves = [`user:${user.id}`];
+  const chaves = [];
+  if (user) chaves.push(`user:${user.id}`);
   const ip = request.headers.get('CF-Connecting-IP');
   if (ip) chaves.push(`ip:${ip}`);
+  if (!chaves.length) chaves.push('anon');
   for (const key of chaves) {
     const { success } = await env.RATE_LIMITER.limit({ key });
     if (!success) {
@@ -834,7 +848,7 @@ async function verificarLimiteCriar(request, env, user) {
   }
 }
 
-function prepararContextoIA(env, user, body) {
+function prepararContextoIA(body) {
   const pedido = String(body.pedido || '').trim();
   const coder = deveGerarCodigo(pedido, body.codigo_atual);
   const cerebros = escolherCerebros(pedido);
@@ -843,19 +857,19 @@ function prepararContextoIA(env, user, body) {
 }
 
 async function handleCriar(request, env) {
-  // Identidade sempre vem do token; body.usuario é ignorado.
-  const user = await usuarioAtual(request, env);
+  // Identidade sempre vem do token; body.usuario é ignorado. Sem login, gera apenas a prévia.
+  const user = await usuarioOpcional(request, env);
   await verificarLimiteCriar(request, env, user);
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Corpo inválido.');
-  const { pedido, coder, cerebros, motor } = prepararContextoIA(env, user, body);
+  const { pedido, coder, cerebros, motor } = prepararContextoIA(body);
   if (!pedido) throw new HttpError(400, 'Descreva o que você quer criar ou perguntar.');
   validarPedidoSeguro(pedido);
 
-  let projetoId = body.projeto_id ? Number(body.projeto_id) : null;
+  let projetoId = user && body.projeto_id ? Number(body.projeto_id) : null;
   if (projetoId) await verificarDonoProjeto(env, user, projetoId);
 
-  const curta = env.MEMORIA_CURTA ? parseJson(await env.MEMORIA_CURTA.get(`curta:${user.id}`), []) : [];
+  const curta = user && env.MEMORIA_CURTA ? parseJson(await env.MEMORIA_CURTA.get(`curta:${user.id}`), []) : [];
   const fontesWeb = cerebros.includes('pesquisador') ? await pesquisarWebReal(pedido) : [];
   const mensagens = montarMensagens({
     pedido,
@@ -880,8 +894,10 @@ async function handleCriar(request, env) {
   }
   if (!resposta.trim()) resposta = 'Não consegui gerar uma resposta agora. Tente novamente em instantes.';
 
-  const fin = await finalizarCriacao(env, user, { ...body, projeto_id: projetoId }, resposta);
-  const saldoRow = await env.DB.prepare('SELECT saldo_bvc FROM usuarios WHERE id = ?').bind(user.id).first();
+  const fin = user
+    ? await finalizarCriacao(env, user, { ...body, projeto_id: projetoId }, resposta)
+    : { ...auditarCodigoResposta(resposta), projetoId: null, versao: null };
+  const saldoRow = user ? await env.DB.prepare('SELECT saldo_bvc FROM usuarios WHERE id = ?').bind(user.id).first() : null;
   return json({
     ok: true,
     resposta,
@@ -895,24 +911,24 @@ async function handleCriar(request, env) {
     agentes: AGENTES.map((nome) => ({ nome, status: 'concluído' })),
     aviso: fin.aviso || '',
     tokens_usados: Math.max(1, Math.ceil((pedido.length + resposta.length) / 4)),
-    saldo_bvc: saldoRow ? Number(saldoRow.saldo_bvc) : Number(user.saldo_bvc),
+    saldo_bvc: user ? (saldoRow ? Number(saldoRow.saldo_bvc) : Number(user.saldo_bvc)) : 0,
   });
 }
 
 async function handleCriarStream(request, env) {
-  // Identidade sempre vem do token; body.usuario é ignorado.
-  const user = await usuarioAtual(request, env);
+  // Identidade sempre vem do token; body.usuario é ignorado. Sem login, gera apenas a prévia.
+  const user = await usuarioOpcional(request, env);
   await verificarLimiteCriar(request, env, user);
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Corpo inválido.');
-  const { pedido, coder, cerebros, motor } = prepararContextoIA(env, user, body);
+  const { pedido, coder, cerebros, motor } = prepararContextoIA(body);
   if (!pedido) throw new HttpError(400, 'Descreva o que você quer criar ou perguntar.');
   validarPedidoSeguro(pedido);
 
-  let projetoId = body.projeto_id ? Number(body.projeto_id) : null;
+  let projetoId = user && body.projeto_id ? Number(body.projeto_id) : null;
   if (projetoId) await verificarDonoProjeto(env, user, projetoId);
 
-  const curta = env.MEMORIA_CURTA ? parseJson(await env.MEMORIA_CURTA.get(`curta:${user.id}`), []) : [];
+  const curta = user && env.MEMORIA_CURTA ? parseJson(await env.MEMORIA_CURTA.get(`curta:${user.id}`), []) : [];
   const fontesWeb = cerebros.includes('pesquisador') ? await pesquisarWebReal(pedido) : [];
   const mensagens = montarMensagens({
     pedido,
@@ -991,9 +1007,11 @@ async function handleCriarStream(request, env) {
 
         if (!texto.trim()) texto = 'Não consegui gerar uma resposta agora. Tente novamente em instantes.';
 
-        enviar({ tipo: 'status', mensagem: '💾 Salvando versão na INfoY Git Própria...' });
-        const fin = await finalizarCriacao(env, user, { ...body, projeto_id: projetoId }, texto);
-        const saldoRow = await env.DB.prepare('SELECT saldo_bvc FROM usuarios WHERE id = ?').bind(user.id).first();
+        if (user) enviar({ tipo: 'status', mensagem: '💾 Salvando versão na INfoY Git Própria...' });
+        const fin = user
+          ? await finalizarCriacao(env, user, { ...body, projeto_id: projetoId }, texto)
+          : { ...auditarCodigoResposta(texto), projetoId: null, versao: null };
+        const saldoRow = user ? await env.DB.prepare('SELECT saldo_bvc FROM usuarios WHERE id = ?').bind(user.id).first() : null;
 
         enviar({
           tipo: 'fim',
@@ -1007,7 +1025,7 @@ async function handleCriarStream(request, env) {
           versao: fin.versao ? { numero_versao: fin.versao.numero_versao, hash: fin.versao.hash_versao } : null,
           aviso: fin.aviso || '',
           tokens_usados: Math.max(1, Math.ceil((pedido.length + texto.length) / 4)),
-          saldo_bvc: saldoRow ? Number(saldoRow.saldo_bvc) : Number(user.saldo_bvc),
+          saldo_bvc: user ? (saldoRow ? Number(saldoRow.saldo_bvc) : Number(user.saldo_bvc)) : 0,
         });
       } catch (err) {
         const msg = `⚠️ Não foi possível concluir a resposta no Edge: ${err.message || 'erro desconhecido'}.`;
@@ -1060,7 +1078,6 @@ async function handlePreferencia(request, env, user) {
 }
 
 async function handleTranscrever(request, env) {
-  await usuarioAtual(request, env);
   const b = await request.json().catch(() => ({}));
   if (!b.dados_b64) throw new HttpError(400, 'Áudio inválido.');
   if (!env.AI) throw new HttpError(503, 'Transcrição requer o Workers AI ativo.');
@@ -1464,7 +1481,7 @@ if (path === '/api/assistente/preferencia' && method === 'POST') {
         return await handleListarProjetos(env, user);
       }
       if (path === '/api/projetos/iniciar' && method === 'POST') {
-        const user = await usuarioAtual(request, env);
+        const user = await usuarioOpcional(request, env);
         return await handleIniciarProjeto(request, env, user);
       }
       let m = path.match(/^\/api\/projetos\/(\d+)$/);
