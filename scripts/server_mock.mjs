@@ -74,12 +74,13 @@ function carregarProjetos() {
 }
 
 function usuarioDoToken(req) {
-  const token = req.cookies?.infoy_token;
-  if (!token) return null;
+  const partes = String(req.cookies?.infoy_token || '').split('.');
+  if (partes.length !== 3) return null;
   try {
-    const partes = token.split('.');
-    if (partes.length !== 3) return null;
+    const assinatura = crypto.createHmac('sha256', JWT_SECRET).update(`${partes[0]}.${partes[1]}`).digest('base64url');
+    if (assinatura !== partes[2]) return null;
     const payload = JSON.parse(Buffer.from(partes[1], 'base64url').toString('utf8'));
+    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
     return Array.from(usuarios.values()).find((u) => String(u.id) === String(payload.sub)) || null;
   } catch {
     return null;
@@ -134,7 +135,7 @@ function salvarProjeto(usuarioId, nome, codigo, projetoIdExistente) {
     projeto.atualizado_em = agora;
   } else {
     projeto = {
-      id: Date.now(),
+      id: novoId(),
       usuario_id: usuarioId,
       nome: String(nome || 'Projeto').slice(0, 80),
       pasta: '',
@@ -199,15 +200,16 @@ function verificarSenha(senha, hashArmazenada) {
 // Criar token cookie (mesmo formato do Worker: JWT com HMAC)
 function criarTokenCookie(usuario) {
   const agora = Math.floor(Date.now() / 1000);
-  const expire = agora + 60 * 60 * 24 * 7; // 7 dias
-  const headerB64 = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const payloadB64 = Buffer.from(JSON.stringify({ sub: String(usuario.id), iat: agora, exp: expire })).toString('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const assinaturaB64 = crypto.createHmac('sha256', JWT_SECRET)
-    .update(`${headerB64}.${payloadB64}`).digest('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const headerB64 = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify({ sub: String(usuario.id), iat: agora, exp: agora + 60 * 60 * 24 * 7 })).toString('base64url');
+  const assinaturaB64 = crypto.createHmac('sha256', JWT_SECRET).update(`${headerB64}.${payloadB64}`).digest('base64url');
   return `${headerB64}.${payloadB64}.${assinaturaB64}`;
+}
+
+const COOKIE_BASE = { httpOnly: true, sameSite: 'lax', path: '/' };
+
+function limparCookie(res) {
+  res.clearCookie('infoy_token', COOKIE_BASE);
 }
 
 // Usuário de teste pre-definido (email: gilvan9@gmail.com, senha: 123456)
@@ -264,246 +266,67 @@ auditorias.push({
 
 // Rotas
 
-// POST /api/login - login de usuário (define cookie httpOnly infoy_token)
-app.post('/api/login', (req, res) => {
-  const { identificador, senha } = req.body;
-  if (!identificador || !senha) {
-    return res.status(401).json({ ok: false, erro: 'E-mail/celular ou senha inválidos.' });
-  }
-
-  const ident = String(identificador).toLowerCase();
+// Autenticação (rotas usadas pelo frontend)
+function loginMock(req, res) {
+  const { identificador, senha } = req.body || {};
+  const ident = String(identificador || '').toLowerCase();
   const usuario = usuarios.get(ident) || usuarios.get(identificador);
-
-  if (!usuario || !verificarSenha(senha, usuario.senha_hash)) {
+  if (!usuario || !senha || !verificarSenha(senha, usuario.senha_hash)) {
     return res.status(401).json({ ok: false, erro: 'E-mail/celular ou senha inválidos.' });
   }
-
-  // Remover senha do objeto de resposta
   const { senha_hash, ...usuarioSemSenha } = usuario;
-  const token = criarTokenCookie(usuarioSemSenha);
-
-  // Definir cookie httpOnly (matching Worker: HttpOnly; Secure; SameSite=Lax; Path=/)
-  // secure: false para HTTP local; em produção usar true com HTTPS
-  res.cookie('infoy_token', token, {
-    httpOnly: true,
-    secure: false,
-    sameSite: 'lax',
-    path: '/'
-  });
-
+  res.cookie('infoy_token', criarTokenCookie(usuarioSemSenha), COOKIE_BASE);
   return res.json({ ok: true, usuario: usuarioSemSenha });
-});
-
-// POST /api/cadastrar - cadastrar novo usuário
-app.post('/api/cadastrar', (req, res) => {
-  const { nome, email, senha, celular, ref } = req.body;
-
-  if (!nome || !email || !senha) {
-    return res.status(400).json({ ok: false, erro: 'Informe nome, e-mail e senha.' });
-  }
-
-  const emailLower = String(email).toLowerCase();
-
-  // Verificar se usuário já existe
-  if (usuarios.has(emailLower)) {
-    return res.status(400).json({ ok: false, erro: 'Este e-mail já está cadastrado.' });
-  }
-
-  // Gerar dados do usuário (matching Worker logic)
-  const base = String(nome).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'INFOY';
-  const carteira = '0xBVC' + crypto.randomBytes(16).toString('hex');
-  let codigo = `${base}${1000 + Math.floor(Math.random() * 9000)}`;
-  // Verificar código único
-  for (let i = 0; i < 6; i++) {
-    const usado = Array.from(usuarios.values()).some(u => u.codigo_afiliado === codigo);
-    if (!usado) break;
-    codigo = `${base}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-  }
-
-  let indicador = null;
-  if (ref) {
-    const refUser = Array.from(usuarios.values()).find(u => u.codigo_afiliado === String(ref).toUpperCase());
-    if (refUser && refUser.carteira !== carteira) indicador = refUser.carteira;
-  }
-
-  const senhaHash = hashSenha(senha);
-  const novoUsuario = {
-    id: Date.now(),
-    nome,
-    email: emailLower,
-    senha_hash: senhaHash,
-    carteira,
-    saldo_bvc: 100,
-    codigo_afiliado: codigo,
-    indicado_por: indicador,
-    nivel: 'usuario',
-    profissao_ativa: 'geral'
-  };
-
-  usuarios.set(emailLower, novoUsuario);
-  salvarUsuarios();
-
-  // Bonus de cadastro e comissões (simplificado - matching Worker)
-  const token = criarTokenCookie(novoUsuario);
-
-  res.cookie('infoy_token', token, {
-    httpOnly: true,
-    secure: false,
-    sameSite: 'lax',
-    path: '/'
-  });
-
-  const { senha_hash, ...usuarioSemSenha } = novoUsuario;
-  return res.json({ ok: true, usuario: usuarioSemSenha });
-});
-
-// GET /auth/logout e POST /api/logout - logout (limpa cookie)
-function logoutMock(req, res) {
-  res.cookie('infoy_token', '', {
-    httpOnly: true,
-    maxAge: 0,
-    sameSite: 'lax',
-    path: '/'
-  });
-  return res.json({ ok: true });
 }
-app.get('/auth/logout', logoutMock);
-app.post('/api/logout', logoutMock);
+app.post('/auth/login', loginMock);
 
-// GET /auth/me - obter perfil do usuário (requer cookie infoy_token)
-app.get('/auth/me', (req, res) => {
-  const token = req.cookies?.infoy_token;
-  if (!token) {
-    return res.status(401).json({ ok: false, erro: 'Faça login para continuar.' });
-  }
-
-  // Decodificar token (verificar HMAC assinatura)
-  const partes = token.split('.');
-  if (partes.length !== 3) {
-    return res.status(401).json({ ok: false, erro: 'Token inválido.' });
-  }
-
-  try {
-    // Verificar assinatura
-    const expectedSig = crypto.createHmac('sha256', JWT_SECRET)
-      .update(`${partes[0]}.${partes[1]}`).digest('base64')
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const obtidaSig = partes[2];
-    if (expectedSig !== obtidaSig) {
-      return res.status(401).json({ ok: false, erro: 'Token inválido.' });
-    }
-
-    // Decodificar payload
-    const payloadStr = Buffer.from(partes[1], 'base64url').toString('utf8');
-    const payload = JSON.parse(payloadStr);
-    const userId = payload.sub;
-
-    // Buscar usuário no "banco"
-    const usuario = Array.from(usuarios.values()).find(u => u.id === Number(userId));
-    if (!usuario) {
-      return res.status(401).json({ ok: false, erro: 'Usuário não encontrado.' });
-    }
-
-    const { senha_hash, ...usuarioSemSenha } = usuario;
-    return res.json({ ok: true, usuario: usuarioSemSenha });
-  } catch (e) {
-    return res.status(401).json({ ok: false, erro: 'Token inválido.' });
-  }
-});
-
-// POST /auth/login - login de usuário (define cookie httpOnly infoy_token)
-// Rota adicional para compatibilidade com proxy Vite /auth
-app.post('/auth/login', (req, res) => {
-  // Encaminha para a rota principal /api/login
-  const { identificador, senha } = req.body;
-  if (!identificador || !senha) {
-    return res.status(401).json({ ok: false, erro: 'E-mail/celular ou senha inválidos.' });
-  }
-
-  const ident = String(identificador).toLowerCase();
-  const usuario = usuarios.get(ident) || usuarios.get(identificador);
-
-  if (!usuario || !verificarSenha(senha, usuario.senha_hash)) {
-    return res.status(401).json({ ok: false, erro: 'E-mail/celular ou senha inválidos.' });
-  }
-
-  // Remover senha do objeto de resposta
-  const { senha_hash, ...usuarioSemSenha } = usuario;
-  const token = criarTokenCookie(usuarioSemSenha);
-
-  // Definir cookie httpOnly (matching Worker: HttpOnly; Secure; SameSite=Lax; Path=/)
-  // secure: false para HTTP local; em produção usar true com HTTPS
-  res.cookie('infoy_token', token, {
-    httpOnly: true,
-    secure: false,
-    sameSite: 'lax',
-    path: '/'
-  });
-
-  return res.json({ ok: true, usuario: usuarioSemSenha });
-});
-
-// POST /auth/cadastrar - cadastrar novo usuário
-// Rota adicional para compatibilidade com proxy Vite /auth
-app.post('/auth/cadastrar', (req, res) => {
-  const { nome, email, senha, celular, ref } = req.body;
-
+function cadastrarMock(req, res) {
+  const { nome, email, senha, ref } = req.body || {};
   if (!nome || !email || !senha) {
     return res.status(400).json({ ok: false, erro: 'Informe nome, e-mail e senha.' });
   }
-
   const emailLower = String(email).toLowerCase();
-
-  // Verificar se usuário já existe
   if (usuarios.has(emailLower)) {
     return res.status(400).json({ ok: false, erro: 'Este e-mail já está cadastrado.' });
   }
-
-  // Gerar dados do usuário (matching Worker logic)
   const base = String(nome).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'INFOY';
-  const carteira = '0xBVC' + crypto.randomBytes(16).toString('hex');
+  const carteira = '0xBVC' + aleatorioHex(16);
   let codigo = `${base}${1000 + Math.floor(Math.random() * 9000)}`;
-  // Verificar código único
   for (let i = 0; i < 6; i++) {
-    const usado = Array.from(usuarios.values()).some(u => u.codigo_afiliado === codigo);
-    if (!usado) break;
-    codigo = `${base}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    if (!Array.from(usuarios.values()).some((u) => u.codigo_afiliado === codigo)) break;
+    codigo = `${base}${aleatorioHex(3).toUpperCase()}`;
   }
-
-  let indicador = null;
-  if (ref) {
-    const refUser = Array.from(usuarios.values()).find(u => u.codigo_afiliado === String(ref).toUpperCase());
-    if (refUser && refUser.carteira !== carteira) indicador = refUser.carteira;
-  }
-
-  const senhaHash = hashSenha(senha);
+  const refUser = ref && Array.from(usuarios.values()).find((u) => u.codigo_afiliado === String(ref).toUpperCase());
   const novoUsuario = {
-    id: Date.now(),
+    id: novoId(),
     nome,
     email: emailLower,
-    senha_hash: senhaHash,
+    senha_hash: hashSenha(senha),
     carteira,
     saldo_bvc: 100,
     codigo_afiliado: codigo,
-    indicado_por: indicador,
+    indicado_por: refUser?.carteira || null,
     nivel: 'usuario',
-    profissao_ativa: 'geral'
+    profissao_ativa: 'geral',
   };
-
   usuarios.set(emailLower, novoUsuario);
   salvarUsuarios();
-
-  // Bonus de cadastro e comissões (simplificado - matching Worker)
-  const token = criarTokenCookie(novoUsuario);
-
-  res.cookie('infoy_token', token, {
-    httpOnly: true,
-    secure: false,
-    sameSite: 'lax',
-    path: '/'
-  });
-
   const { senha_hash, ...usuarioSemSenha } = novoUsuario;
+  res.cookie('infoy_token', criarTokenCookie(usuarioSemSenha), COOKIE_BASE);
+  return res.json({ ok: true, usuario: usuarioSemSenha });
+}
+app.post('/auth/cadastrar', cadastrarMock);
+
+app.get('/auth/logout', (req, res) => {
+  limparCookie(res);
+  return res.json({ ok: true });
+});
+
+// GET /auth/me - perfil do usuário logado
+app.get('/auth/me', (req, res) => {
+  const usuario = usuarioDoToken(req);
+  if (!usuario) return res.status(401).json({ ok: false, erro: 'Faça login para continuar.' });
+  const { senha_hash, ...usuarioSemSenha } = usuario;
   return res.json({ ok: true, usuario: usuarioSemSenha });
 });
 
@@ -598,23 +421,7 @@ app.post('/api/criar', (req, res) => {
   }
 
   const user = usuarioDoToken(req);
-  let codigoHtml;
-  const upper = String(pedido).toUpperCase();
-
-  if (/VENDAS|LANDING/.test(upper)) {
-    codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Landing Page Vendas</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}h1{font-size:28px;margin-bottom:20px} .beneficio{margin:20px 0;padding:10px;background:#1a1a2e;border-radius:8px} .cta{display:inline-block;padding:12px 24px;background:#ff6b35;color:#fff;text-decoration:none;margin-top:20px;border-radius:4px}</style></head><body><h1>Solução de Vendas</h1><p>Benefício principal: Sua oferta aqui.</p><div class="benefício">Prova social: Depoimentos aqui.</div><a href="https://wa.me" class="cta">Comprar no WhatsApp</a></body></html>`;
-  } else if (/PORTFOLIO|PORTFOLIO/.test(upper)) {
-    codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Portfólio</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}.projeto{margin:20px 0;padding:15px;background:#1a1a2e;border-radius:8px}h2{font-size:20px;margin-bottom:10px}</style></head><body><h1>Portfólio de Gilvan</h1><div class="projeto"><h2>Projeto 1</h2><p>Descrição do projeto.</p></div><div class="projeto"><h2>Projeto 2</h2><p>Outra descrição.</p></div></body></html>`;
-  } else if (/Jogo|GAME|JOGOS/.test(upper)) {
-    codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Jogo HTML</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:20px;background:#090910;color:#fff#canvas{display:block;margin:0 auto;padding:20px;background:#1a1a2e;border-radius:4px}</style></head><body><h1>Jogo de Nave</h1><canvas id="gameCanvas" width="400" height="300"></canvas><script>const canvas = document.getElementById('gameCanvas'); const ctx = canvas.getContext('2d'); ctx.fillStyle = '#ff6b35'; ctx.fillRect(0,0,50,50);</script></body></html>`;
-  } else if (/FORMULÁRIO|FORMULARIO|FORMULARIO/.test(upper)) {
-    codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Formulário</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}.form-group{margin:15px 0}.form-group label{display:block;margin-bottom:5px}.form-group input,.form-group textarea{width:100%;padding:8px;border:none;border-radius:4px}.btn{padding:10px 20px;background:#ff6b35;color:#fff;border:none;border-radius:4px;cursor:pointer}</style></head><body><h1>Formulário de Contato</h1><div class="form-group"><label>Nome</label><input type="text" required></div><div class="form-group"><label>E-mail</label><input type="email" required></div><div class="form-group"><label>Mensagem</label><textarea rows="3" required></div><button class="btn">Enviar</button></body></html>`;
-  } else if (/ESTUDO|ESTUDO/.test(upper)) {
-    codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Estudo</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}.topico{margin:20px 0;padding:10px;background:#1a1a2e;border-radius:8px}.exercicio{margin:20px 0;padding:15px;background:#2a2a3e;border-radius:8px}</style></head><body><h1>Estudo de Tópicos</h1><div class="topico"><h2>Tópico 1</h2><p>Conteúdo do tópico.</p></div><div class="exercicio"><h2>Exercício 1</h2><p>Enunciado do exercício.</p></div></body></html>`;
-  } else {
-    codigoHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>INfoY IA - Criação</title><style>body{font-family:system-ui,sans-serif;margin:0;padding:40px;background:#090910;color:#fff}h1{font-size:24px}</style></head><body><h1>Sua criação será gerada aqui</h1><p>Pedido: ${String(pedido).slice(0, 50)}</p></body></html>`;
-  }
-
+  const codigoHtml = gerarCodigoOffline(String(pedido));
   const projeto = salvarProjeto(user?.id || 0, String(pedido).slice(0, 80), codigoHtml);
   const versao = salvarVersaoMock({
     projetoId: projeto.id,
@@ -955,7 +762,7 @@ app.delete('/auth/me', (req, res) => {
   usuarios.delete(String(user.email).toLowerCase());
   salvarUsuarios();
   salvarProjetos();
-  res.cookie('infoy_token', '', { httpOnly: true, maxAge: 0, sameSite: 'lax', path: '/' });
+  limparCookie(res);
   return res.json({
     ok: true,
     mensagem: 'Conta excluída definitivamente conforme LGPD. Projetos, versões e memórias foram removidos do banco local.',
@@ -1164,7 +971,7 @@ app.listen(PORT, '127.0.0.1', () => {
   console.log(`   E-mail: gilvan9@gmail.com`);
   console.log(`   Senha: 123456`);
   console.log(`\\n📋 Fluxo de teste:`);
-  console.log(`   1. POST /api/login com e-mail/senha -> define cookie infoy_token`);
+  console.log(`   1. POST /auth/login com e-mail/senha -> define cookie infoy_token`);
   console.log(`   2. O frontend usa credentials: 'include' para enviar o cookie auto`);
   console.log(`   3. Acessar http://127.0.0.1:43117 para o frontend`);
   console.log(`   4. No Estúdio: tocar as 5 skills, conferir prévia, enviar uma`);
