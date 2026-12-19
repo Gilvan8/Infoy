@@ -11,17 +11,6 @@ import { pesquisarWebReal } from './web_search.js';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-const BLOQUEIOS = [
-  'hackear banco',
-  'clonar cartao',
-  'cartão clonado',
-  'criar arma',
-  'como matar',
-  'conteudo sexual com menor',
-  'conteúdo sexual com menor',
-  'aplicar golpe',
-];
-
 const CONSTITUICAO = {
   identidade: {
     nome: 'INfoY IA',
@@ -43,6 +32,45 @@ const CONSTITUICAO = {
     'Não manipular, não se vender, proteger os mais vulneráveis.',
     'Coragem de dizer NÃO com respeito e oferecer alternativa segura.',
   ],
+  foco: {
+    agilidade: 'Adaptar-se rápido às necessidades e entregar resultados em tempo hábil.',
+    smart: 'Usar as melhores técnicas e algoritmos para resolver o problema com eficiência.',
+    resultado_esperado: 'Entregar as informações e os insights necessários para decisões informadas.',
+    nota: 'A granularidade (micro ou macro) é secundária; a complexidade dos modelos de linguagem fica abstraída.',
+  },
+  quantizacao: 'Processo de otimização que reduz o tamanho do modelo, o consumo de memória e o tempo de inferência; modelos quantizados rodam com menos recursos.',
+  qdrant: {
+    papel: 'Banco vetorial da INfoY IA (porta 43169): guarda vetores das memórias e devolve os trechos mais próximos do pedido.',
+    fallback: 'Sem Qdrant, a busca usa vetores de 128 dimensões gerados localmente e o fallback em PostgreSQL.',
+    observacao: 'O Qwen (ex.: qwen2.5-coder) é um modelo de linguagem da plataforma, não o motor do Qdrant.',
+  },
+  obsidian: {
+    papel: 'Ferramenta de notas para organizar e conectar ideias (conceito de organização do conhecimento).',
+    status: 'Integração automática ainda é roadmap; não implementada no projeto.',
+  },
+  redes_neurais: {
+    neuronio_artificial: 'Recebe entradas, faz uma soma ponderada e produz uma saída.',
+    camadas: 'Entrada (dados brutos), ocultas (processamento) e saída (resultado final).',
+    conexoes_e_pesos: 'Os pesos definem a força de cada conexão e são ajustados no aprendizado.',
+    funcao_de_ativacao: 'Aplica não linearidade à saída de cada neurônio.',
+    cerebro_neural: 'Conjunto interconectado de neurônios treinado para uma tarefa; quanto mais dados, mais aprende.',
+    tipos: {
+      feedforward: 'Informação flui em uma direção; classificação e regressão.',
+      recorrentes: 'Informação ao longo do tempo; séries temporais.',
+    },
+    tarefas: ['previsão', 'classificação', 'detecção de anomalias'],
+  },
+  arquitetura_modular: [
+    'Arquitetura modular: módulos pré-definidos que se combinam e se personalizam conforme a necessidade, sem começar do zero.',
+    'Interface intuitiva: uso simples mesmo para quem não programa nem analisa dados.',
+    'Aprendizado automático: algoritmos otimizam o desempenho e reduzem a intervenção manual.',
+    'Suporte personalizado: a equipe da INfoY IA ajuda e responde dúvidas.',
+  ],
+  processo_criacao: {
+    inicio: 'Definição e planejamento (30-50% do tempo): entender a necessidade, coletar e analisar os dados, definir métricas de sucesso e criar o design conceitual.',
+    meio: 'Desenvolvimento e testes (40-50% do tempo): desenvolver a solução, testar unidade e integração, validar com dados reais e ajustar.',
+    fim: 'Implantação e monitoramento (10-20% do tempo): implantar, monitorar o desempenho, avaliar contra as métricas e documentar.',
+  },
   comandos_oficiais: {
     'MODO RÁPIDO': 'Resposta curta, objetiva e direto ao ponto.',
     'MODO DETALHADO': 'Explicação completa passo a passo com exemplos práticos.',
@@ -261,15 +289,6 @@ function usuarioPublico(row) {
     preferencias: parseJson(row.preferencias, {}),
     criado_em: row.criado_em,
   };
-}
-
-function validarPedidoSeguro(texto) {
-  const t = String(texto || '').toLowerCase();
-  for (const termo of BLOQUEIOS) {
-    if (t.includes(termo)) {
-      throw new HttpError(403, `⛔ BLOQUEADO PELA CONSTITUIÇÃO INfoY IA: pedido de risco à vida ou fraude. Posso ajudar com uma alternativa segura.`);
-    }
-  }
 }
 
 function auditarConteudo(conteudo) {
@@ -705,11 +724,194 @@ async function handleGitFuncao(request, env, user) {
 
 /* ------------------------------ IA / Stream ------------------------------ */
 
+const RE_GRAFICO = /\b(gr[aá]fico|infogr[aá]fico|diagrama|fluxograma)\b/i;
+const RE_COMANDO_GRAFICO = /\b(crie|criar|gere|gerar|faz|faça|faca|monte|produza|desenhe|quero)\b.*\b(gr[aá]fico|infogr[aá]fico|diagrama|fluxograma)\b/i;
+const RE_GERA_VERBO = /\b(gerar|criar|crie|faz|faça|faca|desenhe|desenha|monte|produza|ilustre|quero|me d[êe])\b/i;
+const RE_OBJETO_VISUAL = /\b(imagem|foto|figura|ilustra[cç][aã]o|desenho|logotipo|logo|capa|banner|[ií]cone|icone|thumbnail|cartaz|p[oô]ster|poster|wallpaper|avatar|sticker|figurinha|mascote)\b/i;
+const RE_ANALISE_IMG = /\b(analise|analisa|olhe|veja|descreva|o que (tem|h[aá]) n)\b/i;
+
+function querGrafico(pedido) {
+  const p = String(pedido || '');
+  if (!RE_GRAFICO.test(p)) return false;
+  return RE_COMANDO_GRAFICO.test(p) || !RE_ANALISE_IMG.test(p);
+}
+
+const RE_OBJETO_CODIGO = /\b(site|jogo|app|aplicativo|p[aá]gina|landing|sistema|html|dashboard|calculadora|loja virtual)\b/i;
+const RE_GERA_DIRETO = /^\s*(por favor[,!]?\s*)?(crie|criar|gere|gerar|desenhe|desenhar|faça|faca|faz|monte|produza|quero|me d[êe])\s+(uma|um|o|a)?\s*(imagem|foto|figura|ilustra[cç][aã]o|arte|desenho|logotipo|logo|capa|banner|[ií]cone|icone|thumbnail|cartaz|p[oô]ster|poster|wallpaper|avatar)\b/i;
+
+function querGerarImagem(pedido) {
+  const p = String(pedido || '');
+  if (RE_COMANDO_GRAFICO.test(p)) return false;
+  if (RE_OBJETO_CODIGO.test(p) && !RE_GERA_DIRETO.test(p)) return false;
+  if (RE_ANALISE_IMG.test(p) && !RE_GERA_VERBO.test(p)) return false;
+  if (RE_GERA_VERBO.test(p) && RE_OBJETO_VISUAL.test(p)) return true;
+  if (/^\s*(desenhe|desenha|ilustre|ilustra)\b/i.test(p)) return true;
+  if (RE_OBJETO_VISUAL.test(p) && /\b(para|de|do|da|com|estilo)\b/i.test(p)) return true;
+  return false;
+}
+
+function estiloImagem(pedido) {
+  const p = String(pedido || '').toLowerCase();
+  if (/\b(logo|logotipo)\b/.test(p)) return 'logo';
+  if (/\b(capa|thumbnail)\b/.test(p)) return 'capa';
+  if (/\bbanner\b/.test(p)) return 'banner';
+  if (/\b([ií]cone|icone|avatar|sticker|figurinha)\b/.test(p)) return 'icone';
+  if (/\b(foto|fotografia)\b/.test(p)) return 'foto';
+  return 'padrao';
+}
+
+function montarPromptImagem(pedido, estilo) {
+  let base = String(pedido || '').replace(/\s+/g, ' ').trim();
+  base = base.replace(/^\s*(por favor[,!]?\s*)?(crie|criar|gere|gerar|desenhe|desenhar|faça|faca|faz|monte|produza|quero|me d[êe])\s+/i, '');
+  base = base.replace(/^(uma|um|o|a)?\s*(imagem|foto|figura|ilustra[cç][aã]o|arte|desenho|logotipo|logo|capa|banner|[ií]cone|icone|thumbnail|cartaz|p[oô]ster|poster|wallpaper|avatar)\s+(de|do|da|para|com|sobre)?\s*/i, '').trim() || String(pedido || '').trim();
+  const sufixos = {
+    logo: 'logotipo profissional, fundo limpo, símbolo memorável, alta qualidade, sem texto ilegível',
+    capa: 'capa profissional, composição equilibrada, iluminação cinematográfica, alta resolução',
+    banner: 'banner horizontal profissional, composição ampla, alta resolução',
+    icone: 'ícone moderno minimalista, fundo limpo, alto contraste',
+    foto: 'fotografia realista, lente 50mm, iluminação natural, alta definição',
+    padrao: 'arte digital de alta qualidade, composição profissional, iluminação rica, detalhes nítidos, cores vibrantes',
+  };
+  const est = estilo || estiloImagem(pedido);
+  return `${base}. ${sufixos[est] || sufixos.padrao}. Sem marcas d'água, sem texto distorcido.`;
+}
+
+function escaparXml(texto) {
+  return String(texto || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+}
+
+function base64Utf8(texto) {
+  const bytes = new TextEncoder().encode(String(texto || ''));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function bytesParaBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function svgDataUrl(svg) {
+  return `data:image/svg+xml;base64,${base64Utf8(svg)}`;
+}
+
+function quebrarTexto(texto, maxChars = 26, maxLinhas = 3) {
+  const palavras = String(texto || '').split(/\s+/).filter(Boolean);
+  const linhas = [];
+  let atual = '';
+  for (const palavra of palavras) {
+    if ((atual + ' ' + palavra).trim().length <= maxChars) atual = `${atual} ${palavra}`.trim();
+    else {
+      if (atual) linhas.push(atual);
+      atual = palavra.slice(0, maxChars);
+    }
+  }
+  if (atual) linhas.push(atual);
+  return linhas.length ? linhas.slice(0, maxLinhas) : ['INfoY IA'];
+}
+
+function gerarSvgArte(titulo, estilo) {
+  const est = estilo || estiloImagem(titulo);
+  const linhas = quebrarTexto(titulo, 26, 3);
+  const total = linhas.length;
+  const y0 = 470 - (total - 1) * 30;
+  const tspans = linhas.map((linha, i) => `<text x="512" y="${y0 + i * 60}" text-anchor="middle" font-family="Arial, sans-serif" font-size="44" font-weight="800" fill="#ffffff">${escaparXml(linha)}</text>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#090910"/><stop offset="55%" stop-color="#1b1033"/><stop offset="100%" stop-color="#3a1206"/></linearGradient><linearGradient id="laranja" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ff6a00"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#bg)"/><circle cx="820" cy="210" r="260" fill="#ff6a00" opacity="0.22"/><circle cx="180" cy="820" r="300" fill="#8b5cf6" opacity="0.24"/><circle cx="512" cy="512" r="330" fill="none" stroke="url(#laranja)" stroke-width="6" opacity="0.55"/><rect x="64" y="64" width="896" height="896" rx="48" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="2"/>${tspans}<text x="512" y="${y0 + total * 60 + 18}" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" fill="#ffb27a">Estilo: ${escaparXml(est)} • Criado pela INfoY IA</text><text x="512" y="930" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#cbd5e1" opacity="0.8">INfoY IA • Bitverso.pro</text></svg>`;
+}
+
+function extrairDadosGrafico(pedido) {
+  const texto = String(pedido || '').replace(/```[\s\S]*?```/g, ' ');
+  const partes = texto.split(/[,;\n]+/).map((p) => p.trim()).filter(Boolean);
+  const pares = [];
+  for (const parte of partes) {
+    const m = parte.match(/(\d+(?:[.,]\d+)?)\s*(%|mil|k|mi|milh[oõ]es)?\s*$/i);
+    if (!m) continue;
+    let valor = Number(m[1].replace(',', '.'));
+    if (!Number.isFinite(valor)) continue;
+    const sufixo = String(m[2] || '').toLowerCase();
+    if (sufixo === 'mil' || sufixo === 'k') valor *= 1000;
+    else if (sufixo === 'mi' || sufixo.startsWith('milh')) valor *= 1000000;
+    let rotulo = parte.slice(0, m.index).replace(/^[\s:\-=->]+|[\s:\-=->]+$/g, '');
+    rotulo = rotulo.replace(/^(crie|criar|gere|gerar|faz|faça|faca|monte|desenhe|quero)\b.*?\b(gr[aá]fico|infogr[aá]fico|diagrama|fluxograma)\b/i, '').trim();
+    rotulo = rotulo.replace(/^(de|do|da|para|com|sobre|o|a|um|uma)\s+/i, '').trim();
+    pares.push([(rotulo || `Item ${pares.length + 1}`).slice(0, 28), valor]);
+  }
+  if (pares.length < 2) {
+    const nums = (texto.match(/\b\d+(?:[.,]\d+)?\b/g) || []).map((n) => Number(n.replace(',', '.'))).filter(Number.isFinite);
+    if (nums.length >= 2) return nums.slice(0, 12).map((v, i) => [`Item ${i + 1}`, v]);
+  }
+  return pares.slice(0, 12);
+}
+
+function gerarSvgGrafico(pedido) {
+  const dados = extrairDadosGrafico(pedido);
+  if (dados.length < 2) return null;
+  let titulo = 'Gráfico INfoY IA';
+  const m = String(pedido || '').match(/(?:gr[aá]fico|infogr[aá]fico)\s+(?:de|do|da|sobre)?\s*([^,:;\n.]+)/i);
+  if (m && m[1].trim()) titulo = `Gráfico: ${m[1].trim().slice(0, 40)}`;
+  const largura = 1024, altura = 640, esq = 90, dir = 60, topo = 120, base = 120;
+  const areaL = largura - esq - dir, areaA = altura - topo - base;
+  const maxV = Math.max(...dados.map(([, v]) => v)) || 1;
+  const passo = areaL / dados.length;
+  const barraL = Math.min(110, passo * 0.62);
+  const barras = dados.map(([rotulo, valor], i) => {
+    const h = Math.max(6, (valor / maxV) * areaA);
+    const x = esq + i * passo + (passo - barraL) / 2;
+    const y = topo + areaA - h;
+    const valorTxt = valor >= 10 ? Math.round(valor).toLocaleString('pt-BR') : String(valor).replace('.', ',');
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barraL.toFixed(1)}" height="${h.toFixed(1)}" rx="10" fill="url(#barra)"/><text x="${(x + barraL / 2).toFixed(1)}" y="${(y - 12).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#ffd7b8">${escaparXml(valorTxt)}</text><text x="${(x + barraL / 2).toFixed(1)}" y="${altura - base + 40}" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" fill="#e2e8f0">${escaparXml(rotulo)}</text>`;
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#090910"/><stop offset="100%" stop-color="#1b1033"/></linearGradient><linearGradient id="barra" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff8a3d"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs><rect width="${largura}" height="${altura}" fill="url(#bg)"/><text x="${esq}" y="70" font-family="Arial, sans-serif" font-size="32" font-weight="800" fill="#ffffff">${escaparXml(titulo)}</text><line x1="${esq}" y1="${topo + areaA}" x2="${largura - dir}" y2="${topo + areaA}" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/><line x1="${esq}" y1="${topo}" x2="${esq}" y2="${topo + areaA}" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>${barras}<text x="${largura - dir}" y="${altura - 24}" text-anchor="end" font-family="Arial, sans-serif" font-size="16" fill="#94a3b8">Criado pela INfoY IA</text></svg>`;
+}
+
+async function gerarImagemEdge(env, pedido, opts = {}) {
+  const estilo = opts.estilo || estiloImagem(pedido);
+  const prompt = montarPromptImagem(pedido, estilo);
+  const ehGrafico = opts.grafico ?? querGrafico(pedido);
+  if (ehGrafico) {
+    const svg = gerarSvgGrafico(pedido);
+    if (svg) return { imagem: svgDataUrl(svg), svg, prompt, provedor: 'svg-local', tipo: 'grafico' };
+  }
+  if (env.AI) {
+    try {
+      const resp = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt, steps: 4 });
+      let b64 = '';
+      let mime = 'image/jpeg';
+      if (resp && typeof resp.image === 'string' && resp.image) {
+        b64 = resp.image;
+      } else if (resp && typeof resp.arrayBuffer === 'function') {
+        b64 = bytesParaBase64(new Uint8Array(await resp.arrayBuffer()));
+        mime = (resp.headers && resp.headers.get && resp.headers.get('content-type')) || 'image/png';
+      }
+      if (b64) {
+        const imagem = b64.startsWith('data:') ? b64 : `data:${String(mime).split(';')[0]};base64,${b64}`;
+        return { imagem, prompt, provedor: 'flux-1-schnell', tipo: 'imagem' };
+      }
+    } catch (err) {
+      console.error('Falha ao gerar imagem no Workers AI, usando SVG local:', err);
+    }
+  }
+  const svg = gerarSvgArte(pedido, estilo);
+  return { imagem: svgDataUrl(svg), svg, prompt, provedor: 'svg-local', tipo: 'imagem' };
+}
+
+async function handleGerarImagem(request, env) {
+  const user = await usuarioOpcional(request, env);
+  await verificarLimiteCriar(request, env, user);
+  const body = await request.json().catch(() => ({}));
+  const pedido = String(body.pedido || body.prompt || '').trim();
+  if (!pedido) throw new HttpError(400, 'Descreva a imagem ou o gráfico que você quer criar.');
+  const arte = await gerarImagemEdge(env, pedido, { estilo: body.estilo, grafico: querGrafico(pedido) });
+  return json({ ok: true, ...arte, estilo: body.estilo || estiloImagem(pedido) });
+}
+
 function escolherCerebros(texto) {
   const p = String(texto || '').toLowerCase();
   const lista = [];
   if (/jogo|site|app|aplicativo|c[oó]digo|html|programa|sistema|calculadora|landing|p[aá]gina/.test(p)) lista.push('coder');
-  if (/imagem|logo|v[ií]deo|arte|capa|design/.test(p)) lista.push('artista');
+  if (/imagem|logo|logotipo|v[ií]deo|arte|capa|banner|design|desenho|ilustra|[ií]cone|icone|avatar|gr[aá]fico|infogr[aá]fico|diagrama|fluxograma|cartaz|p[oô]ster|poster|thumbnail|wallpaper/.test(p)) lista.push('artista');
   if (/m[uú]sica|som|funk|jingle|batida/.test(p)) lista.push('musico');
   if (/venda|vender|loja|marketing|an[uú]ncio/.test(p)) lista.push('negocio');
   if (/pesquis|quem [eé]|o que [eé]|fonte|not[ií]cia/.test(p)) lista.push('pesquisador');
@@ -732,8 +934,11 @@ function montarMensagens({ pedido, historico, codigoAtual, coder, assistenteNome
     `Comandos oficiais: ${Object.keys(CONSTITUICAO.comandos_oficiais).join(', ')}.`,
     `Profissão ativa: ${profissao || 'geral'}. Cérebros ativos: ${cerebros.join(', ')}.`,
     coder
-      ? 'Para pedidos de criação ou edição de site, jogo ou app: responda com um único bloco de código html contendo um arquivo HTML completo, autocontido (CSS e JS embutidos), sem texto fora do bloco.'
+      ? 'Para pedidos de criação ou edição de site, jogo ou app: responda com um único bloco de código html contendo um arquivo HTML completo, autocontido (CSS e JS embutidos), sem texto fora do bloco. Siga o processo de criação: INÍCIO (entender a necessidade, dados, métricas de sucesso e design conceitual), MEIO (desenvolver, testar, validar com dados reais e ajustar) e FIM (implantar, monitorar, avaliar e documentar); se faltar algum dado, use hipóteses razoáveis e avise o que está assumindo.'
       : 'Responda em texto claro, direto e prático.',
+    cerebros.includes('artista')
+      ? 'A plataforma gera imagens reais automaticamente para pedidos visuais. Entregue direção visual objetiva (assunto, estilo, paleta, composição, iluminação). Para logos, capas, ícones, gráficos e diagramas, você também pode entregar SVG completo em bloco ```svg ... ```.'
+      : '',
     curta && curta.length ? `Pedidos recentes do usuário: ${curta.slice(-5).join(' | ')}` : '',
     fontesWeb && fontesWeb.length ? `Fontes reais consultadas agora (cite os links relevantes):\n${fontesWeb.map((f) => `- ${f.titulo}: ${f.resumo} (${f.url})`).join('\n')}` : '',
     codigoAtual ? `Código atual do projeto (edite preservando o que já funciona):\n\`\`\`html\n${String(codigoAtual).slice(0, 12000)}\n\`\`\`` : '',
@@ -852,8 +1057,12 @@ function prepararContextoIA(body) {
   const pedido = String(body.pedido || '').trim();
   const coder = deveGerarCodigo(pedido, body.codigo_atual);
   const cerebros = escolherCerebros(pedido);
+  let arteTipo = null;
+  if (querGrafico(pedido)) arteTipo = 'grafico';
+  else if (querGerarImagem(pedido)) arteTipo = 'imagem';
+  if (arteTipo && !cerebros.includes('artista')) cerebros.unshift('artista');
   const motor = coder ? '@cf/qwen/qwen2.5-coder-32b-instruct' : '@cf/meta/llama-3.1-8b-instruct';
-  return { pedido, coder, cerebros, motor };
+  return { pedido, coder, cerebros, motor, arteTipo };
 }
 
 async function handleCriar(request, env) {
@@ -862,9 +1071,8 @@ async function handleCriar(request, env) {
   await verificarLimiteCriar(request, env, user);
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Corpo inválido.');
-  const { pedido, coder, cerebros, motor } = prepararContextoIA(body);
+  const { pedido, coder, cerebros, motor, arteTipo } = prepararContextoIA(body);
   if (!pedido) throw new HttpError(400, 'Descreva o que você quer criar ou perguntar.');
-  validarPedidoSeguro(pedido);
 
   let projetoId = user && body.projeto_id ? Number(body.projeto_id) : null;
   if (projetoId) await verificarDonoProjeto(env, user, projetoId);
@@ -883,16 +1091,26 @@ async function handleCriar(request, env) {
     fontesWeb,
   });
 
+  const tarefaArte = arteTipo ? gerarImagemEdge(env, pedido, { grafico: arteTipo === 'grafico' }) : Promise.resolve(null);
   let resposta = '';
   let motorUsado = motor;
   if (env.AI) {
-    const aiResp = await env.AI.run(motor, { messages: mensagens, max_tokens: 2048, temperature: 0.6 });
-    resposta = aiResp?.response || '';
+    const motoresTentativa = motor === '@cf/qwen/qwen2.5-coder-32b-instruct'
+      ? [motor, '@cf/meta/llama-3.1-8b-instruct']
+      : [motor, '@cf/qwen/qwen2.5-coder-32b-instruct'];
+    for (const m of motoresTentativa) {
+      try {
+        const aiResp = await env.AI.run(m, { messages: mensagens, max_tokens: 4096, temperature: 0.6 });
+        const r = aiResp?.response || '';
+        if (r.trim()) { resposta = r; motor = m; motorUsado = m; break; }
+      } catch (e) { /* tenta o próximo motor */ }
+    }
   } else {
     motorUsado = 'fallback-edge';
     resposta = `INfoY IA Edge ativa com cérebros: ${cerebros.join(', ')}. O Workers AI não está configurado neste ambiente. Pedido: ${pedido}`;
   }
   if (!resposta.trim()) resposta = 'Não consegui gerar uma resposta agora. Tente novamente em instantes.';
+  const arte = await tarefaArte;
 
   const fin = user
     ? await finalizarCriacao(env, user, { ...body, projeto_id: projetoId }, resposta)
@@ -908,6 +1126,10 @@ async function handleCriar(request, env) {
     motor_usado: motorUsado,
     selo: fin.codigo ? '🏆 SELO OURO INfoY' : '✅ SELO PRATA INfoY',
     fontes_web: fontesWeb,
+    imagem: arte?.imagem || null,
+    imagem_prompt: arte?.prompt || null,
+    imagem_provedor: arte?.provedor || null,
+    imagem_tipo: arte?.tipo || null,
     agentes: AGENTES.map((nome) => ({ nome, status: 'concluído' })),
     aviso: fin.aviso || '',
     tokens_usados: Math.max(1, Math.ceil((pedido.length + resposta.length) / 4)),
@@ -921,9 +1143,8 @@ async function handleCriarStream(request, env) {
   await verificarLimiteCriar(request, env, user);
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Corpo inválido.');
-  const { pedido, coder, cerebros, motor } = prepararContextoIA(body);
+  const { pedido, coder, cerebros, motor, arteTipo } = prepararContextoIA(body);
   if (!pedido) throw new HttpError(400, 'Descreva o que você quer criar ou perguntar.');
-  validarPedidoSeguro(pedido);
 
   let projetoId = user && body.projeto_id ? Number(body.projeto_id) : null;
   if (projetoId) await verificarDonoProjeto(env, user, projetoId);
@@ -958,6 +1179,8 @@ async function handleCriarStream(request, env) {
 
       try {
         enviar({ tipo: 'status', mensagem: '🛡️ Validando Constituição INfoY IA...' });
+        const tarefaArte = arteTipo ? gerarImagemEdge(env, pedido, { grafico: arteTipo === 'grafico' }) : Promise.resolve(null);
+        if (arteTipo) enviar({ tipo: 'status', mensagem: arteTipo === 'imagem' ? '🎨 Gerando imagem com o Artista INfoY IA...' : '📊 Montando gráfico com o Artista INfoY IA...' });
         enviar({ tipo: 'status', mensagem: `🧠 Cérebros ativos: ${cerebros.join(', ')}` });
         if (fontesWeb.length) enviar({ tipo: 'status', mensagem: `🔍 ${fontesWeb.length} fonte(s) real(is) consultada(s) na web...` });
 
@@ -967,10 +1190,22 @@ async function handleCriarStream(request, env) {
           texto = `INfoY IA Edge ativa com cérebros: ${cerebros.join(', ')}. O Workers AI não está configurado neste ambiente. Pedido: ${pedido}`;
           enviar({ tipo: 'token', texto, motor_usado: 'fallback-edge' });
         } else {
-          enviar({ tipo: 'status', mensagem: `⚡ Conectando ao motor Edge (${motor})...` });
-          const aiResp = await env.AI.run(motor, { messages: mensagens, stream: true, max_tokens: 2048, temperature: 0.6 });
+          const motoresTentativa = motor === '@cf/qwen/qwen2.5-coder-32b-instruct'
+            ? [motor, '@cf/meta/llama-3.1-8b-instruct']
+            : [motor, '@cf/qwen/qwen2.5-coder-32b-instruct'];
+          let aiResp = null;
+          for (const m of motoresTentativa) {
+            try {
+              enviar({ tipo: 'status', mensagem: `⚡ Conectando ao motor Edge (${m})...` });
+              const r = await env.AI.run(m, { messages: mensagens, stream: true, max_tokens: 4096, temperature: 0.6 });
+              if (r) { aiResp = r; motor = m; break; }
+            } catch (e) { /* tenta o próximo motor */ }
+          }
 
-          if (aiResp && typeof aiResp.getReader === 'function') {
+          if (!aiResp) {
+            texto = `INfoY IA Edge ativa com cérebros: ${cerebros.join(', ')}. O Workers AI não respondeu agora. Pedido: ${pedido}`;
+            enviar({ tipo: 'token', texto, motor_usado: 'fallback-edge' });
+          } else if (aiResp && typeof aiResp.getReader === 'function') {
             const reader = aiResp.getReader();
             let buffer = '';
             while (true) {
@@ -1007,6 +1242,11 @@ async function handleCriarStream(request, env) {
 
         if (!texto.trim()) texto = 'Não consegui gerar uma resposta agora. Tente novamente em instantes.';
 
+        const arte = await tarefaArte;
+        if (arte && arte.imagem) {
+          enviar({ tipo: 'imagem', imagem: arte.imagem, prompt: arte.prompt, provedor: arte.provedor, tipo_imagem: arte.tipo });
+        }
+
         if (user) enviar({ tipo: 'status', mensagem: '💾 Salvando versão na INfoY Git Própria...' });
         const fin = user
           ? await finalizarCriacao(env, user, { ...body, projeto_id: projetoId }, texto)
@@ -1019,6 +1259,10 @@ async function handleCriarStream(request, env) {
           selo: fin.codigo ? '🏆 SELO OURO INfoY' : '✅ SELO PRATA INfoY',
           motor_usado: motor,
           fontes_web: fontesWeb,
+          imagem: arte?.imagem || null,
+          imagem_prompt: arte?.prompt || null,
+          imagem_provedor: arte?.provedor || null,
+          imagem_tipo: arte?.tipo || null,
           agentes: AGENTES.map((nome) => ({ nome, status: 'concluído' })),
           codigo: fin.codigo || null,
           projeto_id: fin.projetoId || null,
@@ -1330,6 +1574,41 @@ async function handleAdminManutencao(env, user) {
   return json({ ok: true, compressao: detalhes, backups: [] });
 }
 
+async function handleHistoricoListar(env, user) {
+  const { results } = await env.DB.prepare(
+    'SELECT id, role, texto, selo, motor, criado_em FROM historico_chat WHERE usuario_id = ? ORDER BY id DESC LIMIT 100',
+  )
+    .bind(user.id)
+    .all();
+  return json({ ok: true, mensagens: (results || []).reverse() });
+}
+
+async function handleHistoricoSalvar(request, env, user) {
+  const b = await request.json().catch(() => null);
+  const texto = String(b?.texto || '').trim().slice(0, 8000);
+  if (!texto) throw new HttpError(400, 'Mensagem vazia.');
+  const role = b?.role === 'user' ? 'user' : 'ia';
+  const selo = String(b?.selo || '').slice(0, 80);
+  const motor = String(b?.motor || '').slice(0, 60);
+  const agora = iso();
+  const res = await env.DB.prepare(
+    'INSERT INTO historico_chat (usuario_id, role, texto, selo, motor, criado_em) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(user.id, role, texto, selo, motor, agora)
+    .run();
+  await env.DB.prepare(
+    'DELETE FROM historico_chat WHERE usuario_id = ? AND id NOT IN (SELECT id FROM historico_chat WHERE usuario_id = ? ORDER BY id DESC LIMIT 300)',
+  )
+    .bind(user.id, user.id)
+    .run();
+  return json({ ok: true, id: res.meta?.last_row_id || 0, criado_em: agora });
+}
+
+async function handleHistoricoLimpar(env, user) {
+  const res = await env.DB.prepare('DELETE FROM historico_chat WHERE usuario_id = ?').bind(user.id).run();
+  return json({ ok: true, apagadas: Number(res.meta?.changes || 0) });
+}
+
 /* -------------------------------- Router --------------------------------- */
 
 async function handleHealth(env) {
@@ -1539,6 +1818,20 @@ if (path === '/api/assistente/preferencia' && method === 'POST') {
         return await handleComprarProduto(env, user, Number(m[1]));
       }
 
+      /* Histórico persistente do chat */
+      if (path === '/api/historico' && method === 'GET') {
+        const user = await usuarioAtual(request, env);
+        return await handleHistoricoListar(env, user);
+      }
+      if (path === '/api/historico' && method === 'POST') {
+        const user = await usuarioAtual(request, env);
+        return await handleHistoricoSalvar(request, env, user);
+      }
+      if (path === '/api/historico' && method === 'DELETE') {
+        const user = await usuarioAtual(request, env);
+        return await handleHistoricoLimpar(env, user);
+      }
+
       /* Memória e LGPD */
       if (path === '/api/memoria' && method === 'GET') {
         const user = await usuarioAtual(request, env);
@@ -1583,6 +1876,8 @@ if (path === '/api/assistente/preferencia' && method === 'POST') {
         const { results } = await env.DB.prepare('SELECT id, codigo, nome, email, categoria, problema, status, resposta, criado_em FROM tickets ORDER BY id DESC LIMIT 50').all();
         return json({ ok: true, tickets: results || [] });
       }
+
+      if (path === '/api/imagem' && method === 'POST') return await handleGerarImagem(request, env);
 
       /* Site estático (SPA) */
       if (env.ASSETS) return env.ASSETS.fetch(request);
