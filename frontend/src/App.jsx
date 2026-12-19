@@ -27,7 +27,7 @@ const COMANDOS = [
 
 const DOCS_AGENTES = [
   ['💻 Agente Coder', 'Gera sites, jogos HTML5, APIs e edita seu código em tempo real no Preview.'],
-  ['🎨 Agente Artista', 'Analisa imagens/prints enviados (Visão) e cria direção visual e capas.'],
+  ['🎨 Agente Artista', 'Gera imagens reais (logos, capas, banners, ícones), gráficos SVG, analisa prints e cria direção visual.'],
   ['🎵 Agente Músico', 'Cria letras, ritmo, jingles e estrutura sonora Web Audio API.'],
   ['🔍 Agente Pesquisador', 'Consulta fontes reais na web (Wikipédia, DuckDuckGo, OpenAlex, arXiv e Stack Overflow) sem inventar fatos.'],
   ['🧪 Agente Testador', 'Valida o código gerado e aplica o Selo de Qualidade INfoY.'],
@@ -39,9 +39,85 @@ const DOCS_AGENTES = [
 const MENSAGEM_INICIAL = [
   {
     role: 'ia',
-    texto: 'Fala, Gilvan! Estou rodando com o motor real (Ollama gemma3:4b + Visão + Pesquisa Web + Voz + Git Próprio). Peça para criar algo, envie um print ou converse comigo direto.',
+    ts: new Date().toISOString(),
+    texto: 'Fala, Gilvan! Estou rodando com o motor real (Ollama gemma3:4b + Visão + Geração de Imagens e Gráficos + Pesquisa Web + Voz + Git Próprio). Peça para criar uma imagem, um gráfico, um site ou envie um print.',
   },
 ];
+
+const CHAVE_CRIACAO_LOCAL = 'infoy_ultima_criacao';
+
+function lerCriacaoLocal() {
+  try {
+    const salvo = JSON.parse(localStorage.getItem(CHAVE_CRIACAO_LOCAL) || '{}');
+    return typeof salvo.codigo === 'string' ? salvo.codigo : '';
+  } catch {
+    return '';
+  }
+}
+
+function salvarCriacaoLocal(codigo) {
+  if (!codigo) return;
+  try {
+    localStorage.setItem(CHAVE_CRIACAO_LOCAL, JSON.stringify({ codigo, salvo_em: new Date().toISOString() }));
+  } catch {}
+}
+
+const CHAVE_HISTORICO_LOCAL = 'infoy_chat_historico';
+const MAX_MENSAGENS_HISTORICO = 80;
+const MAX_TEXTO_HISTORICO = 20000;
+const MAX_IMAGEM_LOCAL = 120000;
+
+function sanitizarMensagemLocal(m) {
+  if (!m || typeof m !== 'object') return null;
+  let texto = String(m.texto || '').slice(0, MAX_TEXTO_HISTORICO);
+  if (m.streaming && !texto) texto = '(resposta interrompida)';
+  if (!texto && !m.imagem) return null;
+  const item = { role: m.role === 'user' ? 'user' : 'ia', texto };
+  if (m.selo) item.selo = String(m.selo).slice(0, 80);
+  if (m.motor) item.motor = String(m.motor).slice(0, 60);
+  item.ts = m.ts || new Date().toISOString();
+  if (Array.isArray(m.fontes) && m.fontes.length) item.fontes = m.fontes.slice(0, 5);
+  if (typeof m.imagem === 'string' && m.imagem.length <= MAX_IMAGEM_LOCAL) item.imagem = m.imagem;
+  if (m.imagemPrompt) item.imagemPrompt = String(m.imagemPrompt).slice(0, 500);
+  if (m.imagemProvedor) item.imagemProvedor = String(m.imagemProvedor).slice(0, 60);
+  return item;
+}
+
+function lerHistoricoLocal() {
+  try {
+    const salvo = JSON.parse(localStorage.getItem(CHAVE_HISTORICO_LOCAL) || 'null');
+    if (Array.isArray(salvo) && salvo.length) {
+      const lista = salvo.map(sanitizarMensagemLocal).filter(Boolean);
+      if (lista.length) return lista;
+    }
+  } catch {}
+  return MENSAGEM_INICIAL;
+}
+
+function salvarHistoricoLocal(lista) {
+  try {
+    const limpa = (lista || [])
+      .map(sanitizarMensagemLocal)
+      .filter(Boolean)
+      .slice(-MAX_MENSAGENS_HISTORICO);
+    localStorage.setItem(CHAVE_HISTORICO_LOCAL, JSON.stringify(limpa));
+  } catch {}
+}
+
+function extrairHtmlParcial(texto) {
+  const t = texto || '';
+  const cerca = t.match(/```(?:html|htm)\s*\n?([\s\S]*)$/i);
+  if (cerca) {
+    const bloco = cerca[1].replace(/```\s*$/, '').trim();
+    if (bloco.length > 20 && /<[a-z!]/i.test(bloco)) return bloco;
+  }
+  const idx = t.search(/<!DOCTYPE html|<html[\s>]/i);
+  if (idx >= 0) {
+    const bloco = t.slice(idx).replace(/```\s*$/, '').trim();
+    if (bloco.length > 20 && /<[a-z!]/i.test(bloco)) return bloco;
+  }
+  return '';
+}
 
 function limparCodigoParaFala(texto) {
   return (texto || '')
@@ -76,8 +152,9 @@ export default function App() {
   const [velocidadeVoz, setVelocidadeVoz] = useState(1.0);
   const [modoEconomico, setModoEconomico] = useState(false);
   const [tokensSessao, setTokensSessao] = useState(0);
-  const [mensagens, setMensagens] = useState(MENSAGEM_INICIAL);
+  const [mensagens, setMensagens] = useState(lerHistoricoLocal);
   const [pedido, setPedido] = useState('');
+  const [filaPerguntas, setFilaPerguntas] = useState([]);
   const [previaSkill, setPreviaSkill] = useState('');
   const [nomeSkillAtiva, setNomeSkillAtiva] = useState('');
   const [imagensAnexas, setImagensAnexas] = useState([]);
@@ -86,7 +163,10 @@ export default function App() {
   const [progressoSegundos, setProgressoSegundos] = useState(0);
   const [progressoTokens, setProgressoTokens] = useState(0);
   const [agentes, setAgentes] = useState([]);
-  const [codigoAtual, setCodigoAtual] = useState('');
+  const [codigoAtual, setCodigoAtual] = useState(lerCriacaoLocal);
+  const [imagemAtual, setImagemAtual] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [gerandoVideo, setGerandoVideo] = useState(false);
   const [projetoIdAtivo, setProjetoIdAtivo] = useState('');
   const [mostrarNovoProj, setMostrarNovoProj] = useState(false);
   const [novoProjNome, setNovoProjNome] = useState('');
@@ -106,6 +186,8 @@ export default function App() {
   const fileInputRef = useRef(null);
   const pedidoInputRef = useRef(null);
   const previaInputRef = useRef(null);
+  const filaRef = useRef([]);
+  const enviandoRef = useRef(false);
 
   function exigirLogin() {
     if (usuario) return false;
@@ -140,9 +222,14 @@ export default function App() {
     setUsuario(null);
     setProjetos([]);
     setCodigoAtual('');
+    setImagemAtual('');
     setProjetoIdAtivo('');
     setPedido('');
+    setFilaPerguntas([]);
+    filaRef.current = [];
+    enviandoRef.current = false;
     setImagensAnexas([]);
+    try { localStorage.removeItem(CHAVE_HISTORICO_LOCAL); } catch {}
     setMensagens(MENSAGEM_INICIAL);
     setEnviando(false);
     setStatusStream('');
@@ -167,6 +254,13 @@ export default function App() {
       if (me.usuario?.preferencias?.assistente_nome) setAssistenteNome(me.usuario.preferencias.assistente_nome);
       if (me.usuario?.preferencias?.modo_llm) setModoLlm(me.usuario.preferencias.modo_llm);
       setProjetos(proj.projetos || []);
+      try {
+        const hist = await apiFetch('/api/historico');
+        const lista = (hist.mensagens || [])
+          .map((h) => sanitizarMensagemLocal({ role: h.role, texto: h.texto, selo: h.selo, motor: h.motor, ts: h.criado_em }))
+          .filter(Boolean);
+        if (lista.length) setMensagens(lista);
+      } catch {}
     } catch {
       setUsuario(null);
     }
@@ -176,6 +270,11 @@ export default function App() {
     localStorage.setItem('infoy_tema', tema);
     document.documentElement.setAttribute('data-tema', tema);
   }, [tema]);
+
+  useEffect(() => {
+    if (enviando) return;
+    salvarHistoricoLocal(mensagens);
+  }, [mensagens, enviando]);
 
   useEffect(() => {
     carregarPerfil();
@@ -191,6 +290,9 @@ export default function App() {
     const id = setInterval(() => setProgressoSegundos((s) => s + 1), 1000);
     return () => clearInterval(id);
   }, [enviando]);
+
+  // Fila e estado de envio são gerenciados via refs (filaRef/enviandoRef) para evitar corridas;
+  // o estado filaPerguntas/enviando serve apenas para renderização.
 
   useEffect(() => {
     function onKey(e) {
@@ -458,7 +560,7 @@ export default function App() {
       setOuvindo(false);
       if (!rec.__infoyCancelado && textoFinal.trim()) {
         setStatusVoz('');
-        enviarPedido(textoFinal.trim());
+        enfileirarPedido(textoFinal.trim());
       }
     };
 
@@ -495,6 +597,30 @@ export default function App() {
     } catch {}
   }
 
+  function abrirCriacaoNoPreview(m) {
+    if (m?.codigo) {
+      setCodigoAtual(m.codigo);
+      salvarCriacaoLocal(m.codigo);
+    }
+    if (m?.imagem) setImagemAtual(m.imagem);
+    setAbaDireita('preview');
+    if (aba !== 'prompt' && aba !== 'estudio') setAba('estudio');
+  }
+
+  async function salvarNoGit({ codigo, nome, projetoId, descricao }) {
+    const res = await apiFetch('/api/git/salvar', {
+      method: 'POST',
+      body: JSON.stringify({
+        projeto_id: projetoId ? Number(projetoId) : null,
+        nome,
+        codigo,
+        descricao,
+      }),
+    });
+    setProjetoIdAtivo(String(res.projeto_id));
+    return res;
+  }
+
   async function aprovarIniciarProjeto(e) {
     e.preventDefault();
     if (!novoProjNome.trim()) return;
@@ -503,19 +629,33 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ nome: novoProjNome.trim(), pasta_destino: novoProjPasta.trim() }),
       });
+      const codigo = res.projeto.codigo || '';
       setProjetoIdAtivo(res.projeto.id ? String(res.projeto.id) : '');
-      setCodigoAtual(res.projeto.codigo || '');
+      setCodigoAtual(codigo);
+      salvarCriacaoLocal(codigo);
       setAbaDireita('preview');
       setMostrarNovoProj(false);
-      setAvisoEditor(
-        res.projeto.id
-          ? `📁 Pasta aprovada e criada: ${res.projeto.pasta}`
-          : '📁 Prévia criada sem salvar. Faça login para gravar o projeto.',
-      );
-      if (usuario) {
+      if (!res.projeto.id || !usuario) {
+        setAvisoEditor('📁 Prévia criada sem salvar. Faça login para gravar o projeto.');
+        return;
+      }
+      let aviso = `📁 Pasta aprovada e criada: ${res.projeto.pasta}`;
+      try {
+        const salvo = await salvarNoGit({
+          codigo,
+          nome: res.projeto.nome,
+          projetoId: res.projeto.id,
+          descricao: 'Projeto criado no Estúdio',
+        });
+        aviso += ` • ✅ Versão v${salvo.versao.numero_versao} salva na INfoY Git Própria!`;
+      } catch (err) {
+        aviso += ` • ⚠️ ${err.message}`;
+      }
+      setAvisoEditor(aviso);
+      try {
         const proj = await apiFetch('/api/projetos');
         setProjetos(proj.projetos || []);
-      }
+      } catch {}
     } catch (err) {
       setAvisoEditor(`⚠️ ${err.message}`);
     }
@@ -526,16 +666,12 @@ export default function App() {
     if (!codigoAtual.trim()) return;
     setAvisoEditor('');
     try {
-      const res = await apiFetch('/api/git/salvar', {
-        method: 'POST',
-        body: JSON.stringify({
-          projeto_id: projetoIdAtivo ? Number(projetoIdAtivo) : null,
-          nome: 'Projeto Estúdio INfoY',
-          codigo: codigoAtual,
-          descricao: 'Edição manual salva pelo Estúdio',
-        }),
+      const res = await salvarNoGit({
+        codigo: codigoAtual,
+        nome: 'Projeto Estúdio INfoY',
+        projetoId: projetoIdAtivo,
+        descricao: 'Edição manual salva pelo Estúdio',
       });
-      setProjetoIdAtivo(String(res.projeto_id));
       setAvisoEditor(`✅ Versão v${res.versao.numero_versao} salva na INfoY Git Própria!`);
       const proj = await apiFetch('/api/projetos');
       setProjetos(proj.projetos || []);
@@ -570,14 +706,56 @@ export default function App() {
 
   function enviarPreviaSkill() {
     const texto = previaSkill.trim();
-    if (!texto || enviando) return;
+    if (!texto) return;
     fecharPreviaSkill();
-    requestAnimationFrame(() => enviarPedido(texto));
+    requestAnimationFrame(() => enfileirarPedido(texto));
   }
 
-  async function enviarPedido(textoManual) {
+  function enfileirarPedido(textoManual) {
     const texto = (textoManual ?? pedido).trim();
-    if ((!texto && imagensAnexas.length === 0) || enviando) return;
+    const imgs = [...imagensAnexas];
+    if (!texto && imgs.length === 0) return;
+    setPedido('');
+    setImagensAnexas([]);
+    const item = { id: `${Date.now()}-${Math.random()}`, texto, imagens: imgs };
+    if (enviandoRef.current) {
+      const novo = [...filaRef.current, item];
+      filaRef.current = novo;
+      setFilaPerguntas(novo);
+      return;
+    }
+    // Não está enviando: enfileira e já dispara o primeiro item (FIFO),
+    // evitando que itens enfileirados travem quando a fila não está vazia.
+    const comNovo = [...filaRef.current, item];
+    const [proxima, ...resto] = comNovo;
+    filaRef.current = resto;
+    setFilaPerguntas(resto);
+    enviarPedido(proxima.texto, proxima.imagens);
+  }
+
+  function removerDaFila(id) {
+    setFilaPerguntas((f) => {
+      const novo = f.filter((item) => item.id !== id);
+      filaRef.current = novo;
+      return novo;
+    });
+  }
+
+  function limparFila() {
+    filaRef.current = [];
+    setFilaPerguntas([]);
+  }
+
+  function pararTudo() {
+    abortControllerRef.current?.abort();
+    filaRef.current = [];
+    setFilaPerguntas([]);
+  }
+
+  async function enviarPedido(textoManual, imagensManual) {
+    const texto = (textoManual ?? pedido).trim();
+    const imgsEnviar = imagensManual ?? [...imagensAnexas];
+    if ((!texto && imgsEnviar.length === 0) || enviandoRef.current) return;
 
     const promptFinal = texto || 'Analise esta imagem em detalhes e diga o que vê e o próximo passo.';
     if (promptFinal.toUpperCase().includes('PAUSA') && window.speechSynthesis) {
@@ -585,22 +763,29 @@ export default function App() {
     }
 
     const historicoRecente = mensagens.slice(-8).map((m) => ({ role: m.role, texto: m.texto }));
-    const imgsEnviar = [...imagensAnexas];
     const idxIa = mensagens.length + 1;
 
+    const agora = new Date().toISOString();
     setMensagens((m) => [
       ...m,
-      { role: 'user', texto: promptFinal, imagens: imgsEnviar },
-      { role: 'ia', texto: '', streaming: true },
+      { role: 'user', texto: promptFinal, imagens: imgsEnviar, ts: agora },
+      { role: 'ia', texto: '', streaming: true, ts: agora },
     ]);
-    setPedido('');
-    setImagensAnexas([]);
+    if (usuario) {
+      apiFetch('/api/historico', {
+        method: 'POST',
+        body: { role: 'user', texto: promptFinal.slice(0, 8000) },
+      }).catch(() => {});
+    }
+    enviandoRef.current = true;
     setEnviando(true);
     setProgressoSegundos(0);
     setProgressoTokens(0);
     setStatusStream('Conectando ao motor...');
 
     let textoFinal = '';
+    let ultimoCodigoAoVivo = '';
+    let ultimoPreviewTs = 0;
     try {
       await apiStream(
         '/api/criar/stream',
@@ -621,8 +806,24 @@ export default function App() {
           } else if (ev.tipo === 'token') {
             textoFinal += ev.texto || '';
             setProgressoTokens((t) => t + (ev.texto || '').length);
+            const parcial = extrairHtmlParcial(textoFinal);
+            if (parcial && parcial !== ultimoCodigoAoVivo && Date.now() - ultimoPreviewTs > 300) {
+              ultimoCodigoAoVivo = parcial;
+              ultimoPreviewTs = Date.now();
+              setCodigoAtual(parcial);
+            }
             setMensagens((prev) =>
               prev.map((item, idx) => (idx === idxIa ? { ...item, texto: textoFinal, motor: ev.motor_usado } : item)),
+            );
+          } else if (ev.tipo === 'imagem') {
+            setStatusStream('🎨 Imagem pronta!');
+            setImagemAtual(ev.imagem);
+            setMensagens((prev) =>
+              prev.map((item, idx) =>
+                idx === idxIa
+                  ? { ...item, imagem: ev.imagem, imagemPrompt: ev.prompt, imagemProvedor: ev.provedor }
+                  : item,
+              ),
             );
           } else if (ev.tipo === 'fim') {
             setStatusStream('');
@@ -636,20 +837,35 @@ export default function App() {
                       selo: ev.selo,
                       motor: ev.motor_usado,
                       fontes: ev.fontes_web || [],
+                      ...(ev.codigo ? { codigo: ev.codigo } : {}),
+                      ...(ev.imagem ? { imagem: ev.imagem, imagemPrompt: ev.imagem_prompt, imagemProvedor: ev.imagem_provedor } : {}),
                       streaming: false,
                     }
                   : item,
               ),
             );
             setAgentes(ev.agentes || []);
+            if (ev.imagem) setImagemAtual(ev.imagem);
             if (ev.codigo) {
               setCodigoAtual(ev.codigo);
+              salvarCriacaoLocal(ev.codigo);
               setAbaDireita('preview');
             }
             if (ev.projeto_id) setProjetoIdAtivo(String(ev.projeto_id));
             if (typeof ev.tokens_usados === 'number') setTokensSessao((t) => t + ev.tokens_usados);
             if (typeof ev.saldo_bvc === 'number') {
               setUsuario((u) => (u ? { ...u, saldo_bvc: ev.saldo_bvc } : u));
+            }
+            if (usuario) {
+              apiFetch('/api/historico', {
+                method: 'POST',
+                body: {
+                  role: 'ia',
+                  texto: String(respostaCompleta || '').slice(0, 8000),
+                  selo: ev.selo || '',
+                  motor: ev.motor_usado || '',
+                },
+              }).catch(() => {});
             }
             if (!ev.pausado) falarTexto(respostaCompleta);
           }
@@ -678,6 +894,7 @@ export default function App() {
           );
           setAgentes([]);
           setCodigoAtual(codigoOffline);
+          salvarCriacaoLocal(codigoOffline);
           setAbaDireita('preview');
           falarTexto(avisoOffline);
         } else {
@@ -688,9 +905,41 @@ export default function App() {
       }
     } finally {
       abortControllerRef.current = new AbortController();
+      enviandoRef.current = false;
       setEnviando(false);
       setProgressoSegundos(0);
       setProgressoTokens(0);
+      // Drena o próximo item da fila (ref-based) sem depender de efeito.
+      const fila = filaRef.current;
+      if (fila && fila.length > 0) {
+        const [proxima, ...resto] = fila;
+        filaRef.current = resto;
+        setFilaPerguntas(resto);
+        enviarPedido(proxima.texto, proxima.imagens);
+      }
+    }
+  }
+
+  async function gerarVideo() {
+    const prompt = pedido.trim();
+    if (!prompt || gerandoVideo) return;
+    if (!usuario) { setMostrarAuth(true); return; }
+    setGerandoVideo(true);
+    setVideoUrl('');
+    try {
+      const r = await apiFetch('/api/video/gerar', {
+        method: 'POST',
+        body: { prompt, duration_s: 5, resolution: '720p' },
+      });
+      if (r?.ok && r.url) {
+        setVideoUrl(r.url);
+      } else {
+        alert(r?.detail || r?.status || 'Não foi possível gerar o vídeo.');
+      }
+    } catch (e) {
+      alert(`Erro: ${e?.message || e}`);
+    } finally {
+      setGerandoVideo(false);
     }
   }
 
@@ -724,6 +973,7 @@ export default function App() {
           </select>
           <select className="input-dark" style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }} value={modoLlm} onChange={(e) => salvarAssistente(assistenteNome, e.target.value)}>
             <option value="ollama">🧠 IA Real Local (Ollama)</option>
+            <option value="bonsai">🌲 Bonsai 27B (local, alta qualidade)</option>
             <option value="groq">☁️ Groq (Nuvem)</option>
             <option value="local">⚡ Modo Template Offline</option>
           </select>
@@ -818,12 +1068,17 @@ export default function App() {
             setImagensAnexas={setImagensAnexas}
             pedidoInputRef={pedidoInputRef}
             fileInputRef={fileInputRef}
-            onEnviar={() => enviarPedido()}
-            onParar={() => abortControllerRef.current?.abort()}
+            onEnviar={() => enfileirarPedido()}
+            onParar={pararTudo}
             onMicrofone={alternarMicrofone}
             onAoColar={aoColar}
             onArquivo={lerArquivoMidia}
             onBaixar={baixarHtml}
+            onAbrirCriacao={abrirCriacaoNoPreview}
+            ultimaImagem={imagemAtual}
+            filaPerguntas={filaPerguntas}
+            onRemoverFila={removerDaFila}
+            onLimparFila={limparFila}
           />
         )}
 
@@ -892,7 +1147,7 @@ export default function App() {
                 </div>
               )}
 
-              <ListaMensagens mensagens={mensagens} altura={340} maxWidth="90%" />
+              <ListaMensagens mensagens={mensagens} altura={340} maxWidth="90%" onAbrirCriacao={abrirCriacaoNoPreview} />
 
               <ProgressoIA
                 statusStream={statusStream}
@@ -922,6 +1177,12 @@ export default function App() {
                 </div>
               )}
 
+              {filaPerguntas.length > 0 && (
+                <div style={{ fontSize: 12, color: 'var(--orange)' }}>
+                  📋 Fila ({filaPerguntas.length}): {filaPerguntas.map((f) => f.texto || 'imagem').join(' • ')}
+                </div>
+              )}
+
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   ref={fileInputRef}
@@ -947,22 +1208,30 @@ export default function App() {
                   value={pedido}
                   onChange={(e) => setPedido(e.target.value)}
                   onPaste={aoColar}
-                  onKeyDown={(e) => e.key === 'Enter' && enviarPedido()}
+                  onKeyDown={(e) => e.key === 'Enter' && enfileirarPedido()}
                 />
-                <button className="btn-primary" onClick={() => enviarPedido()} disabled={enviando}>
-                  {enviando ? '...' : 'Enviar'}
+                <button className="btn-primary" onClick={() => enfileirarPedido()}>
+                  {enviando ? '➕ Enfileirar' : 'Enviar'}
+                </button>
+                <button type="button" className="btn-ghost" onClick={gerarVideo} disabled={gerandoVideo} title="Gerar vídeo com Pika Labs (requer login e PIKA_API_KEY)">
+                  {gerandoVideo ? '⏳ Gerando...' : '🎬 Vídeo'}
                 </button>
                 {enviando && (
                   <button
                     className="btn-ghost"
-                    onClick={() => abortControllerRef.current?.abort()}
-                    title="Cancelar stream"
+                    onClick={pararTudo}
+                    title="Cancelar stream e limpar a fila"
                     style={{ padding: '5px 10px', fontSize: 12, marginLeft: 8, borderColor: '#ef4444', color: '#f87171' }}
                   >
                     ⏹️ Parar
                   </button>
                 )}
               </div>
+              {videoUrl && (
+                <div style={{ marginTop: 8 }}>
+                  <video src={videoUrl} controls autoPlay style={{ width: '100%', maxHeight: 360, borderRadius: 8 }} />
+                </div>
+              )}
             </div>
 
             <div className="glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1001,17 +1270,34 @@ export default function App() {
               )}
 
               {abaDireita === 'preview' ? (
-                codigoAtual ? (
-                  <iframe
-                    title="Preview INfoY IA"
-                    srcDoc={codigoAtual}
-                    sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
-                    referrerPolicy="no-referrer"
-                    style={{ width: '100%', height: 420, borderRadius: 12, border: '1px solid var(--border)', background: '#000' }}
-                  />
+                imagemAtual || codigoAtual ? (
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    {enviando && <div style={{ fontSize: 11.5, color: 'var(--info)' }}>● Atualizando o preview ao vivo...</div>}
+                    {imagemAtual && (
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        <img
+                          src={imagemAtual}
+                          alt="Imagem criada pela INfoY IA"
+                          style={{ width: '100%', borderRadius: 12, border: '1px solid var(--border)', display: 'block' }}
+                        />
+                        <a href={imagemAtual} download="infoy-ia-imagem" style={{ fontSize: 12, color: 'var(--info)' }}>
+                          ⬇️ Baixar imagem
+                        </a>
+                      </div>
+                    )}
+                    {codigoAtual && (
+                      <iframe
+                        title="Preview INfoY IA"
+                        srcDoc={codigoAtual}
+                        sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+                        referrerPolicy="no-referrer"
+                        style={{ width: '100%', height: 420, borderRadius: 12, border: '1px solid var(--border)', background: '#000' }}
+                      />
+                    )}
+                  </div>
                 ) : (
                   <div style={{ height: 420, display: 'grid', placeItems: 'center', background: 'var(--input)', borderRadius: 12, color: 'var(--muted)', textAlign: 'center', padding: 24 }}>
-                    Peça "Crie uma calculadora financeira moderna" ou "Crie um jogo de nave" para ver a IA gerar código real e rodar ao vivo aqui!
+                    Peça uma imagem, um gráfico ou "Crie uma calculadora financeira moderna" para ver a criação rodar ao vivo aqui!
                   </div>
                 )
               ) : (

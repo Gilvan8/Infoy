@@ -25,6 +25,11 @@ export default function PromptPage({
   onAoColar,
   onArquivo,
   onBaixar,
+  onAbrirCriacao,
+  ultimaImagem = '',
+  filaPerguntas = [],
+  onRemoverFila,
+  onLimparFila,
 }) {
   function enviar(e) {
     e?.preventDefault();
@@ -44,7 +49,7 @@ export default function PromptPage({
         <div className="glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--orange)' }}>💬 Conversa e saída</div>
 
-          <ListaMensagens mensagens={mensagens} />
+          <ListaMensagens mensagens={mensagens} onAbrirCriacao={onAbrirCriacao} />
 
           <AvisoVoz texto={statusVoz} />
 
@@ -55,6 +60,34 @@ export default function PromptPage({
               </button>
             ))}
           </div>
+
+          {filaPerguntas.length > 0 && (
+            <div style={{ border: '1px dashed var(--orange)', borderRadius: 10, padding: 8, display: 'grid', gap: 6, background: 'var(--painel-2)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, fontWeight: 700, color: 'var(--orange)' }}>
+                <span>📋 Fila de perguntas ({filaPerguntas.length}) — a IA responde em ordem</span>
+                <button type="button" className="btn-ghost" style={{ padding: '2px 8px', fontSize: 11 }} onClick={onLimparFila}>
+                  Limpar
+                </button>
+              </div>
+              {filaPerguntas.map((item, idx) => (
+                <div key={item.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5 }}>
+                  <span style={{ color: 'var(--muted)' }}>{idx + 1}.</span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.imagens?.length ? `🖼️ ${item.texto || 'Imagem anexada'}` : item.texto}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    title="Remover da fila"
+                    style={{ padding: '2px 7px', fontSize: 11 }}
+                    onClick={() => onRemoverFila?.(item.id)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {imagensAnexas.length > 0 && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -95,7 +128,7 @@ export default function PromptPage({
               ref={pedidoInputRef}
               className="input-dark"
               rows={2}
-              placeholder="Digite ou fale o que você precisa... (Enter envia, Shift+Enter quebra linha)"
+              placeholder={enviando ? 'IA respondendo... Digite a próxima pergunta para enfileirar (Enter enfileira)' : 'Digite ou fale o que você precisa... (Enter envia, Shift+Enter quebra linha)'}
               value={pedido}
               onChange={(e) => setPedido(e.target.value)}
               onPaste={onAoColar}
@@ -107,8 +140,8 @@ export default function PromptPage({
               }}
               style={{ flex: 1, minWidth: 200, resize: 'vertical' }}
             />
-            <button className="btn-primary" type="submit" disabled={enviando}>
-              {enviando ? '...' : 'Enviar'}
+            <button className="btn-primary" type="submit">
+              {enviando ? '➕ Enfileirar' : 'Enviar'}
             </button>
             {enviando && (
               <button type="button" className="btn-ghost" onClick={onParar} style={{ borderColor: '#ef4444', color: '#f87171' }}>
@@ -132,13 +165,28 @@ export default function PromptPage({
 
           <div className="glass" style={{ padding: 16, display: 'grid', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--orange)' }}>🖥️ O que está produzindo</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--orange)' }}>
+                🖥️ O que está produzindo
+                {enviando && <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--info)' }}>● ao vivo</span>}
+              </div>
               {codigoAtual && (
                 <button type="button" className="btn-ghost" style={{ padding: '5px 10px', fontSize: 12 }} onClick={onBaixar}>
                   ⬇️ Baixar .html
                 </button>
               )}
             </div>
+            {ultimaImagem && (
+              <div style={{ display: 'grid', gap: 6 }}>
+                <img
+                  src={ultimaImagem}
+                  alt="Imagem criada pela INfoY IA"
+                  style={{ width: '100%', borderRadius: 12, border: '1px solid var(--border)', display: 'block' }}
+                />
+                <a href={ultimaImagem} download="infoy-ia-imagem" style={{ fontSize: 12, color: 'var(--info)' }}>
+                  ⬇️ Baixar imagem
+                </a>
+              </div>
+            )}
             {codigoAtual ? (
               <>
                 <iframe
@@ -160,7 +208,7 @@ export default function PromptPage({
               </>
             ) : (
               <div style={{ height: 220, display: 'grid', placeItems: 'center', background: 'var(--input)', borderRadius: 12, color: 'var(--muted)', textAlign: 'center', padding: 20 }}>
-                Ainda não há criação. Peça um site, jogo ou página no campo ao lado.
+                Ainda não há criação. Peça uma imagem, um gráfico, um site ou um jogo no campo ao lado.
               </div>
             )}
           </div>

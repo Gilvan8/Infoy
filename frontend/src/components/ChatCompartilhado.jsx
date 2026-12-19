@@ -1,6 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 
-export function ListaMensagens({ mensagens, altura = 360, maxWidth = '92%' }) {
+export function formatarDataHora(ts) {
+  const d = ts ? new Date(ts) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+export function ListaMensagens({ mensagens, altura = 360, maxWidth = '92%', onAbrirCriacao }) {
   const listaRef = useRef(null);
 
   useEffect(() => {
@@ -39,7 +45,35 @@ export function ListaMensagens({ mensagens, altura = 360, maxWidth = '92%' }) {
               ))}
             </div>
           )}
+          {m.imagem && (
+            <div style={{ marginBottom: 8 }}>
+              <img
+                src={m.imagem}
+                alt={m.imagemPrompt || 'Imagem gerada pela INfoY IA'}
+                style={{ maxWidth: '100%', borderRadius: 12, border: '1px solid var(--border)', display: 'block' }}
+              />
+              <a
+                href={m.imagem}
+                download="infoy-ia-imagem"
+                style={{ display: 'inline-block', marginTop: 6, fontSize: 12, color: 'var(--info)' }}
+              >
+                ⬇️ Baixar imagem{m.imagemProvedor ? ` (${m.imagemProvedor})` : ''}
+              </a>
+            </div>
+          )}
           {m.texto || (m.streaming ? '⏳ Pensando...' : '')}
+          {(m.codigo || m.imagem) && onAbrirCriacao && !m.streaming && (
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => onAbrirCriacao(m)}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+              >
+                🖥️ Abrir no Preview
+              </button>
+            </div>
+          )}
           {m.fontes?.length > 0 && (
             <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--border)', fontSize: 11.5, color: 'var(--info)' }}>
               <b>🔍 Fontes consultadas:</b>
@@ -50,6 +84,18 @@ export function ListaMensagens({ mensagens, altura = 360, maxWidth = '92%' }) {
                   </a>
                 </div>
               ))}
+            </div>
+          )}
+          {formatarDataHora(m.ts) && (
+            <div
+              style={{
+                marginTop: 6,
+                fontSize: 10.5,
+                textAlign: 'right',
+                color: m.role === 'user' ? 'rgba(255,255,255,0.85)' : 'var(--muted)',
+              }}
+            >
+              🕒 {formatarDataHora(m.ts)}
             </div>
           )}
         </div>
