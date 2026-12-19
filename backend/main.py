@@ -10,14 +10,19 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
-from .core import assistente_local, auth_bvc, config, constituicao, git_proprio, marketplace_suporte, memoria, memoria_vetorial, orquestrador, profissoes, voz_biometria
+from .core import artista, assistente_local, auth_bvc, config, constituicao, git_proprio, historico, logmoth, marketplace_suporte, memoria, memoria_vetorial, orquestrador, profissoes, voz_biometria
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await config.init_db_pool()
+    try:
+        await historico.garantir_tabela()
+    except Exception:
+        pass
     yield
     await config.close_db_pool()
+    await logmoth.fechar_tracer_padrao()
 
 
 app = FastAPI(
@@ -148,6 +153,21 @@ class TicketReq(BaseModel):
     categoria: str = "geral"
 
 
+class HistoricoReq(BaseModel):
+    role: str = "user"
+    texto: str
+    selo: str = ""
+    motor: str = ""
+
+
+class ImagemReq(BaseModel):
+    pedido: str = ""
+    prompt: str = ""
+    estilo: str | None = None
+    largura: int = 1024
+    altura: int = 1024
+
+
 class MidiaReq(BaseModel):
     dados_b64: str
     extensao: str = ".webm"
@@ -257,6 +277,18 @@ async def api_criar_stream(req: CriarReq, user: dict | None = Depends(usuario_op
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/imagem")
+async def api_imagem(req: ImagemReq, user: dict | None = Depends(usuario_opcional)):
+    pedido = (req.pedido or req.prompt or "").strip()
+    if not pedido:
+        raise HTTPException(status_code=400, detail="Descreva a imagem ou o gráfico que você quer criar.")
+    if artista.quer_grafico(pedido):
+        grafico = await artista.gerar_grafico(pedido)
+        if grafico:
+            return grafico
+    return await artista.gerar_imagem(pedido, estilo=req.estilo, largura=req.largura, altura=req.altura)
 
 
 @app.post("/api/assistente/preferencia")
@@ -522,6 +554,25 @@ async def api_apagar_memoria(termo: str | None = None, user: dict = Depends(usua
     return {"ok": True, "apagadas": apagadas}
 
 
+@app.get("/api/historico")
+async def api_listar_historico(user: dict = Depends(usuario_atual)):
+    return {"ok": True, "mensagens": await historico.listar_historico(user["id"])}
+
+
+@app.post("/api/historico")
+async def api_salvar_historico(req: HistoricoReq, user: dict = Depends(usuario_atual)):
+    try:
+        msg = await historico.salvar_mensagem(user["id"], req.role, req.texto, req.selo, req.motor)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Mensagem vazia.")
+    return {"ok": True, "mensagem": msg}
+
+
+@app.delete("/api/historico")
+async def api_limpar_historico(user: dict = Depends(usuario_atual)):
+    return {"ok": True, "apagadas": await historico.limpar_historico(user["id"])}
+
+
 @app.get("/api/marketplace")
 async def api_listar_marketplace():
     return {"ok": True, "produtos": await marketplace_suporte.listar_marketplace()}
@@ -555,3 +606,58 @@ async def api_suporte_ticket(req: TicketReq):
 @app.get("/api/suporte/tickets")
 async def api_suporte_tickets(user: dict = Depends(usuario_atual)):
     return {"ok": True, "tickets": await marketplace_suporte.listar_tickets()}
+
+
+class VideoReq(BaseModel):
+    prompt: str
+    duration_s: int = 5
+    resolution: str = "720p"
+
+
+@app.post("/api/video/gerar")
+async def api_video_gerar(req: VideoReq, user: dict = Depends(usuario_atual)):
+    """Gera vídeo via Pika Labs (submit -> poll -> content URL). Requer PIKA_API_KEY."""
+    import httpx
+
+    api_key = config.settings.PIKA_API_KEY
+    if not api_key:
+        raise HTTPException(status_code=503, detail="PIKA_API_KEY não configurada no ambiente.")
+    if not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Descreva o vídeo a gerar.")
+
+    base = "https://api.dev.pika.art"
+    headers = {"X-API-Key": api_key, "Content-Type": "application/json"}
+    body = {"prompt": req.prompt.strip(), "duration_s": req.duration_s, "resolution": req.resolution}
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            r = await client.post(f"{base}/v1/media/pika/pika-2.5/text-to-video", headers=headers, json=body)
+            if r.status_code not in (200, 201, 202):
+                raise HTTPException(status_code=502, detail=f"Pika submit falhou: {r.status_code} {r.text[:200]}")
+            job = r.json()
+            job_id = job.get("id") or job.get("request_id")
+            if not job_id:
+                raise HTTPException(status_code=502, detail="Pika não retornou job id.")
+
+            # Poll até concluir (máx ~90s)
+            url = None
+            status = "queued"
+            for _ in range(45):
+                await asyncio.sleep(2)
+                pr = await client.get(f"{base}/v1/media/jobs/{job_id}", headers=headers)
+                if pr.status_code != 200:
+                    break
+                info = pr.json()
+                status = info.get("status", status)
+                if status in ("completed", "failed", "error"):
+                    break
+            if status != "completed":
+                return {"ok": False, "job_id": job_id, "status": status, "url": None}
+            cr = await client.get(f"{base}/v1/media/jobs/{job_id}/content", headers=headers)
+            if cr.status_code == 200:
+                data = cr.json()
+                url = data.get("url") or data.get("output", {}).get("url")
+            return {"ok": True, "job_id": job_id, "status": status, "url": url}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Erro ao gerar vídeo: {e}")

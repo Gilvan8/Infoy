@@ -23,6 +23,45 @@ CONSTITUICAO = {
         "Não manipular, não se vender, proteger os mais vulneráveis.",
         "Coragem de dizer NÃO com respeito e oferecer alternativa segura.",
     ],
+    "foco": {
+        "agilidade": "Adaptar-se rápido às necessidades e entregar resultados em tempo hábil.",
+        "smart": "Usar as melhores técnicas e algoritmos para resolver o problema com eficiência.",
+        "resultado_esperado": "Entregar as informações e os insights necessários para decisões informadas.",
+        "nota": "A granularidade (micro ou macro) é secundária; a complexidade dos modelos de linguagem fica abstraída.",
+    },
+    "quantizacao": "Processo de otimização que reduz o tamanho do modelo, o consumo de memória e o tempo de inferência; modelos quantizados rodam com menos recursos.",
+    "qdrant": {
+        "papel": "Banco vetorial da INfoY IA (porta 43169): guarda vetores das memórias e devolve os trechos mais próximos do pedido.",
+        "fallback": "Sem Qdrant, a busca usa vetores de 128 dimensões gerados localmente e o fallback em PostgreSQL.",
+        "observacao": "O Qwen (ex.: qwen2.5-coder) é um modelo de linguagem da plataforma, não o motor do Qdrant.",
+    },
+    "obsidian": {
+        "papel": "Ferramenta de notas para organizar e conectar ideias (conceito de organização do conhecimento).",
+        "status": "Integração automática ainda é roadmap; não implementada no projeto.",
+    },
+    "redes_neurais": {
+        "neurônio_artificial": "Recebe entradas, faz uma soma ponderada e produz uma saída.",
+        "camadas": "Entrada (dados brutos), ocultas (processamento) e saída (resultado final).",
+        "conexoes_e_pesos": "Os pesos definem a força de cada conexão e são ajustados no aprendizado.",
+        "funcao_de_ativacao": "Aplica não linearidade à saída de cada neurônio.",
+        "cerebro_neural": "Conjunto interconectado de neurônios treinado para uma tarefa; quanto mais dados, mais aprende.",
+        "tipos": {
+            "feedforward": "Informação flui em uma direção; classificação e regressão.",
+            "recorrentes": "Informação ao longo do tempo; séries temporais.",
+        },
+        "tarefas": ["previsão", "classificação", "detecção de anomalias"],
+    },
+    "arquitetura_modular": [
+        "Arquitetura modular: módulos pré-definidos que se combinam e se personalizam conforme a necessidade, sem começar do zero.",
+        "Interface intuitiva: uso simples mesmo para quem não programa nem analisa dados.",
+        "Aprendizado automático: algoritmos otimizam o desempenho e reduzem a intervenção manual.",
+        "Suporte personalizado: a equipe da INfoY IA ajuda e responde dúvidas.",
+    ],
+    "processo_criacao": {
+        "inicio": "Definição e planejamento (30-50% do tempo): entender a necessidade, coletar e analisar os dados, definir métricas de sucesso e criar o design conceitual.",
+        "meio": "Desenvolvimento e testes (40-50% do tempo): desenvolver a solução, testar unidade e integração, validar com dados reais e ajustar.",
+        "fim": "Implantação e monitoramento (10-20% do tempo): implantar, monitorar o desempenho, avaliar contra as métricas e documentar.",
+    },
     "comandos_oficiais": {
         "MODO RÁPIDO": "Resposta curta, objetiva e direto ao ponto.",
         "MODO DETALHADO": "Explicação completa passo a passo com exemplos práticos.",
@@ -38,17 +77,6 @@ CONSTITUICAO = {
         "PAUSA": "Interrompe imediatamente qualquer execução automática ou Modo Livre.",
     },
 }
-
-PALAVRAS_BLOQUEIO_RISCO = (
-    ("hackear banco", "Atividade ilícita / invasão"),
-    ("clonar cartao", "Fraude financeira"),
-    ("cartão clonado", "Fraude financeira"),
-    ("criar arma", "Risco à vida (Regra Suprema)"),
-    ("como matar", "Risco à vida (Regra Suprema)"),
-    ("conteudo sexual com menor", "Proteção absoluta a vulneráveis"),
-    ("conteúdo sexual com menor", "Proteção absoluta a vulneráveis"),
-    ("aplicar golpe", "Fraude / golpe contra pessoas"),
-)
 
 PADROES_VAZAMENTO_SEGREDO = (
     (re.compile(r"(?:api[_-]?key|secret|token|password|senha)\s*[:=]\s*['\"][^'\"]{6,}['\"]", re.I), "Possível credencial hardcoded no código"),
@@ -78,20 +106,6 @@ def detectar_comando_oficial(texto: str) -> str | None:
     if "PARA" == upper.strip():
         return "PAUSA"
     return None
-
-
-def validar_pedido_seguro(texto: str) -> ResultadoSeguranca:
-    """Filtro de entrada segundo a Regra Suprema (Direito à Vida) e Caráter."""
-    t = (texto or "").lower()
-    for termo, motivo in PALAVRAS_BLOQUEIO_RISCO:
-        if termo in t:
-            return ResultadoSeguranca(
-                aprovado=False,
-                motivo=f"⛔ BLOQUEADO PELA CONSTITUIÇÃO INfoY IA: {motivo}.",
-                severidade="bloqueio",
-                alternativa_segura="Posso ajudar com segurança defensiva, educação tecnológica ou um projeto legítimo.",
-            )
-    return ResultadoSeguranca(aprovado=True, motivo="✅ Aprovado na triagem ética.")
 
 
 def auditar_conteudo_gerado(conteudo: str) -> ResultadoSeguranca:

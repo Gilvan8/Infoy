@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncGenerator
 import httpx
@@ -22,8 +23,12 @@ CEREBROS = {
     "artista": {
         "nome": "🎨 Artista",
         "custo_bvc": 2,
-        "modelo": "stable-diffusion-prompt",
-        "system": "Você é o Cérebro Artista da INfoY IA. Crie direção visual, paleta, SVG, logos, capas e prompts detalhados.",
+        "modelo": "flux-1-schnell",
+        "system": (
+            "Você é o Cérebro Artista da INfoY IA. A plataforma gera a imagem real automaticamente quando o usuário pede. "
+            "Entregue direção visual objetiva: assunto, estilo, paleta, composição, iluminação e prompt de imagem detalhado. "
+            "Para logos, capas, banners, ícones, gráficos, infográficos e diagramas, você também pode entregar SVG completo e limpo em bloco ```svg ... ```."
+        ),
     },
     "musico": {
         "nome": "🎵 Músico",
@@ -67,7 +72,7 @@ def escolher_cerebros(pedido: str, comando: str | None = None) -> list[str]:
 
     if any(k in p for k in ("jogo", "site", "sistema", "programa", "código", "codigo", "app", "html", "python", "react", "api", "página", "pagina", "landing", "calculadora", "dashboard", "botão", "botao", "cor ", "muda", "melhora")):
         selecionados.append("coder")
-    if any(k in p for k in ("imagem", "logo", "capa", "arte", "vídeo", "video", "roteiro", "banner", "thumbnail", "print", "foto")):
+    if any(k in p for k in ("imagem", "logo", "logotipo", "capa", "arte", "vídeo", "video", "roteiro", "banner", "thumbnail", "print", "foto", "desenho", "ilustra", "ícone", "icone", "avatar", "gráfico", "grafico", "infográfico", "infografico", "diagrama", "fluxograma", "design", "cartaz", "pôster", "poster", "wallpaper")):
         selecionados.append("artista")
     if any(k in p for k in ("música", "musica", "som", "áudio", "audio", "funk", "trap", "jingle", "beat")):
         selecionados.append("musico")
@@ -265,6 +270,7 @@ def montar_mensagens_chat(
     fontes_web: list[dict] | None = None,
 ) -> list[dict]:
     from .assistente_local import prompt_persona_soberana
+    from .constituicao import CONSTITUICAO
 
     modo_local = (modo_llm or settings.LLM_PROVIDER).lower() in ("ollama", "local")
     prof_info = buscar_profissao(profissao_usuario) or buscar_profissao(pedido)
@@ -283,6 +289,14 @@ def montar_mensagens_chat(
         partes_sys.append(
             f"Modo Especialista ativo: {prof_info.get('profissao_detectada', prof_info['area'])}. "
             f"Dores típicas: {prof_info['dores']} Estratégia: {prof_info['estrategia']}"
+        )
+
+    if "coder" in cerebros_ids or comando in ("CRIA PRA MIM", "MODO HISTÓRIA"):
+        proc = CONSTITUICAO["processo_criacao"]
+        partes_sys.append(
+            "Processo de criação de projetos (siga as 3 etapas de forma prática e sem travar o usuário com perguntas): "
+            f"INÍCIO — {proc['inicio']} MEIO — {proc['meio']} FIM — {proc['fim']} "
+            "Se faltar algum dado, use hipóteses razoáveis e avise o que está assumindo."
         )
 
     if comando == "MODO RÁPIDO":
@@ -338,113 +352,184 @@ def _mensagens_para_openai(mensagens: list[dict]) -> list[dict]:
     return convertidas
 
 
-async def executar_llm_chat(mensagens: list[dict], modo_llm: str | None = None) -> tuple[str | None, str, int]:
-    """Executa chamada real ao Ollama (/api/chat com visão e keep_alive), Groq ou OpenAI, retornando tokens reais."""
+async def _tentar_provedor(provedor: str, mensagens: list[dict], client: httpx.AsyncClient) -> tuple[str | None, str, int]:
+    """Tenta um provedor específico e devolve (resposta, modelo, tokens) ou (None, '', 0)."""
+    try:
+        if provedor in ("ollama", "bonsai"):
+            modelo_ollama = settings.OLLAMA_MODEL_BONSAI if provedor == "bonsai" else settings.OLLAMA_MODEL
+            r = await client.post(
+                f"{settings.OLLAMA_URL}/api/chat",
+                json={
+                    "model": modelo_ollama,
+                    "messages": mensagens,
+                    "stream": False,
+                    "keep_alive": "15m",
+                },
+            )
+            if r.status_code == 200:
+                data = r.json()
+                resp = (data.get("message") or {}).get("content", "").strip()
+                tokens = int(data.get("prompt_eval_count", 0)) + int(data.get("eval_count", 0))
+                if resp:
+                    return resp, f"ollama/{modelo_ollama}", tokens
+        elif provedor == "groq" and settings.GROQ_API_KEY:
+            r = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
+                json={"model": settings.GROQ_MODEL, "messages": _mensagens_para_openai(mensagens), "max_tokens": 4096},
+            )
+            if r.status_code == 200:
+                data = r.json()
+                tokens = int((data.get("usage") or {}).get("total_tokens", 0))
+                conteudo = data["choices"][0]["message"]["content"]
+                if conteudo:
+                    return conteudo, f"groq/{settings.GROQ_MODEL}", tokens
+        elif provedor == "openai" and settings.OPENAI_API_KEY:
+            r = await client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
+                json={"model": "gpt-4o-mini", "messages": _mensagens_para_openai(mensagens), "max_tokens": 4096},
+            )
+            if r.status_code == 200:
+                data = r.json()
+                tokens = int((data.get("usage") or {}).get("total_tokens", 0))
+                conteudo = data["choices"][0]["message"]["content"]
+                if conteudo:
+                    return conteudo, "openai/gpt-4o-mini", tokens
+    except Exception:
+        return None, "", 0
+    return None, "", 0
+
+
+async def _executar_llm_chat(mensagens: list[dict], modo_llm: str | None = None) -> tuple[str | None, str, int]:
+    """Executa chamada real ao LLM com fallback automático entre provedores disponíveis."""
     provider = (modo_llm or settings.LLM_PROVIDER).lower()
     if provider == "local":
         return None, "offline-template", 0
 
+    candidatos: list[str] = []
+    def _add(p: str):
+        if p not in candidatos:
+            candidatos.append(p)
+    _add(provider)
+    for p in ("bonsai", "ollama", "groq", "openai"):
+        _add(p)
+
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
-            if provider == "ollama":
-                r = await client.post(
-                    f"{settings.OLLAMA_URL}/api/chat",
-                    json={
-                        "model": settings.OLLAMA_MODEL,
-                        "messages": mensagens,
-                        "stream": False,
-                        "keep_alive": "15m",
-                    },
-                )
-                if r.status_code == 200:
-                    data = r.json()
-                    resp = (data.get("message") or {}).get("content", "").strip()
-                    tokens = int(data.get("prompt_eval_count", 0)) + int(data.get("eval_count", 0))
-                    if resp:
-                        return resp, f"ollama/{settings.OLLAMA_MODEL}", tokens
-            elif provider == "groq" and settings.GROQ_API_KEY:
-                r = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
-                    json={"model": settings.GROQ_MODEL, "messages": _mensagens_para_openai(mensagens)},
-                )
-                if r.status_code == 200:
-                    data = r.json()
-                    tokens = int((data.get("usage") or {}).get("total_tokens", 0))
-                    return data["choices"][0]["message"]["content"], f"groq/{settings.GROQ_MODEL}", tokens
-            elif provider == "openai" and settings.OPENAI_API_KEY:
-                r = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                    json={"model": "gpt-4o-mini", "messages": _mensagens_para_openai(mensagens)},
-                )
-                if r.status_code == 200:
-                    data = r.json()
-                    tokens = int((data.get("usage") or {}).get("total_tokens", 0))
-                    return data["choices"][0]["message"]["content"], "openai/gpt-4o-mini", tokens
+            for p in candidatos:
+                if p == "groq" and not settings.GROQ_API_KEY:
+                    continue
+                if p == "openai" and not settings.OPENAI_API_KEY:
+                    continue
+                resp, modelo, tokens = await _tentar_provedor(p, mensagens, client)
+                if resp:
+                    return resp, modelo, tokens
     except Exception:
-        return None, "offline-fallback", 0
+        pass
     return None, "offline-fallback", 0
 
 
+async def executar_llm_chat(mensagens: list[dict], modo_llm: str | None = None) -> tuple[str | None, str, int]:
+    """Executa a chamada real ao modelo e registra um rastro opcional no Logmoth."""
+    from . import logmoth
+
+    inicio = time.perf_counter()
+    resposta, modelo, tokens = await _executar_llm_chat(mensagens, modo_llm)
+    try:
+        logmoth.registrar_chamada_llm(
+            operation="llm.chat",
+            model=modelo,
+            status="ok" if resposta else "sem_resposta",
+            duration_ms=(time.perf_counter() - inicio) * 1000.0,
+            summary={
+                "provider": (modo_llm or settings.LLM_PROVIDER).lower(),
+                "message_count": len(mensagens),
+                "tokens": tokens,
+                "has_response": bool(resposta),
+            },
+        )
+    except Exception:
+        pass
+    return resposta, modelo, tokens
+
 async def stream_llm_chat(mensagens: list[dict], modo_llm: str | None = None) -> AsyncGenerator[tuple[str, str], None]:
-    """Faz streaming real de tokens do Ollama (/api/chat) ou Groq para resposta instantânea na UI."""
+    """Faz streaming real de tokens com fallback automático entre provedores disponíveis."""
     provider = (modo_llm or settings.LLM_PROVIDER).lower()
     if provider == "local":
         return
 
+    candidatos: list[str] = []
+    def _add(p: str):
+        if p not in candidatos:
+            candidatos.append(p)
+    _add(provider)
+    for p in ("bonsai", "ollama", "groq", "openai"):
+        _add(p)
+
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
-            if provider == "ollama":
-                async with client.stream(
-                    "POST",
-                    f"{settings.OLLAMA_URL}/api/chat",
-                    json={
-                        "model": settings.OLLAMA_MODEL,
-                        "messages": mensagens,
-                        "stream": True,
-                        "keep_alive": "15m",
-                    },
-                ) as resp:
-                    if resp.status_code != 200:
+            for p in candidatos:
+                if p == "groq" and not settings.GROQ_API_KEY:
+                    continue
+                if p == "openai" and not settings.OPENAI_API_KEY:
+                    continue
+                produziu = False
+                try:
+                    if p in ("ollama", "bonsai"):
+                        modelo_ollama = settings.OLLAMA_MODEL_BONSAI if p == "bonsai" else settings.OLLAMA_MODEL
+                        async with client.stream(
+                            "POST",
+                            f"{settings.OLLAMA_URL}/api/chat",
+                            json={
+                                "model": modelo_ollama,
+                                "messages": mensagens,
+                                "stream": True,
+                                "keep_alive": "15m",
+                            },
+                        ) as resp:
+                            if resp.status_code != 200:
+                                continue
+                            async for linha in resp.aiter_lines():
+                                if not linha:
+                                    continue
+                                try:
+                                    dado = json.loads(linha)
+                                except Exception:
+                                    continue
+                                parte = (dado.get("message") or {}).get("content", "")
+                                if parte:
+                                    produziu = True
+                                    yield parte, f"ollama/{modelo_ollama}"
+                                if dado.get("done"):
+                                    break
+                    elif p == "groq":
+                        async with client.stream(
+                            "POST",
+                            "https://api.groq.com/openai/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
+                            json={"model": settings.GROQ_MODEL, "messages": _mensagens_para_openai(mensagens), "stream": True, "max_tokens": 4096},
+                        ) as resp:
+                            if resp.status_code != 200:
+                                continue
+                            async for linha in resp.aiter_lines():
+                                if not linha.startswith("data: "):
+                                    continue
+                                payload = linha[6:].strip()
+                                if payload == "[DONE]":
+                                    break
+                                try:
+                                    dado = json.loads(payload)
+                                except Exception:
+                                    continue
+                                delta = dado.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                                if delta:
+                                    produziu = True
+                                    yield delta, f"groq/{settings.GROQ_MODEL}"
+                    if produziu:
                         return
-                    async for linha in resp.aiter_lines():
-                        if not linha:
-                            continue
-                        try:
-                            dado = json.loads(linha)
-                        except Exception:
-                            continue
-                        parte = (dado.get("message") or {}).get("content", "")
-                        if parte:
-                            yield parte, f"ollama/{settings.OLLAMA_MODEL}"
-                        if dado.get("done"):
-                            break
-                return
-
-            if provider == "groq" and settings.GROQ_API_KEY:
-                async with client.stream(
-                    "POST",
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
-                    json={"model": settings.GROQ_MODEL, "messages": _mensagens_para_openai(mensagens), "stream": True},
-                ) as resp:
-                    if resp.status_code != 200:
-                        return
-                    async for linha in resp.aiter_lines():
-                        if not linha.startswith("data: "):
-                            continue
-                        payload = linha[6:].strip()
-                        if payload == "[DONE]":
-                            break
-                        try:
-                            dado = json.loads(payload)
-                        except Exception:
-                            continue
-                        delta = dado.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                        if delta:
-                            yield delta, f"groq/{settings.GROQ_MODEL}"
-                return
+                except Exception:
+                    continue
     except Exception:
         return
 

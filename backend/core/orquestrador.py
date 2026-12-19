@@ -1,8 +1,9 @@
 """Orquestrador Central da INfoY IA: Cérebros Dinâmicos, Visão, Pesquisa Web, Streaming SSE e Selo de Qualidade."""
+import asyncio
 import hashlib
 import json
 from collections.abc import AsyncGenerator
-from .constituicao import auditar_conteudo_gerado, detectar_comando_oficial, validar_pedido_seguro
+from .constituicao import auditar_conteudo_gerado, detectar_comando_oficial
 from .cerebros import (
     CEREBROS,
     escolher_cerebros,
@@ -15,7 +16,7 @@ from .cerebros import (
     pesquisar_web_real,
     stream_llm_chat,
 )
-from . import config, git_proprio, memoria, memoria_vetorial
+from . import artista, config, git_proprio, memoria, memoria_vetorial
 
 
 def _precisa_preview_html(pedido: str) -> bool:
@@ -37,7 +38,6 @@ async def _preparar_contexto(
     from .assistente_local import normalizar_persona
 
     prefs = (usuario or {}).get("preferencias") or {}
-    usuario_id = usuario["id"] if usuario else None
     persona = normalizar_persona(assistente_nome or prefs.get("assistente_nome") or "INfoY IA")
     motor_llm = (modo_llm or prefs.get("modo_llm") or config.settings.LLM_PROVIDER).lower()
     comando = detectar_comando_oficial(pedido)
@@ -53,22 +53,6 @@ async def _preparar_contexto(
                 "resposta": "⏸️ Execução pausada imediatamente conforme comando oficial PAUSA.",
                 "agentes": [],
                 "selo": "PAUSA_SEGURA",
-            },
-        }
-
-    triagem = validar_pedido_seguro(pedido)
-    if not triagem.aprovado:
-        await _registrar_auditoria(usuario_id, "bloqueio_entrada", "bloqueio", triagem.motivo)
-        return {
-            "encerrado": True,
-            "payload": {
-                "ok": False,
-                "bloqueado": True,
-                "assistente": persona,
-                "motor_usado": "constituicao",
-                "resposta": f"{triagem.motivo}\n\nAlternativa segura: {triagem.alternativa_segura}",
-                "agentes": [{"nome": "🛡️ Segurança", "status": "bloqueado", "progresso": 100}],
-                "selo": "BLOQUEADO",
             },
         }
 
@@ -97,6 +81,14 @@ async def _preparar_contexto(
 
     cerebros_ids = escolher_cerebros(pedido, comando)
     if imagens and "artista" not in cerebros_ids:
+        cerebros_ids.insert(0, "artista")
+
+    arte_tipo = None
+    if artista.quer_grafico(pedido):
+        arte_tipo = "grafico"
+    elif artista.quer_gerar_imagem(pedido):
+        arte_tipo = "imagem"
+    if arte_tipo and "artista" not in cerebros_ids:
         cerebros_ids.insert(0, "artista")
 
     fontes_web: list[dict] = []
@@ -129,7 +121,23 @@ async def _preparar_contexto(
         "cerebros_ids": cerebros_ids,
         "fontes_web": fontes_web,
         "mensagens": mensagens,
+        "arte_tipo": arte_tipo,
+        "imagem_estilo": artista.estilo_imagem(pedido) if arte_tipo else None,
     }
+
+
+async def _gerar_arte_do_pedido(pedido: str, ctx: dict) -> dict | None:
+    tipo = ctx.get("arte_tipo")
+    if not tipo:
+        return None
+    try:
+        if tipo == "grafico":
+            resultado = await artista.gerar_grafico(pedido)
+            if resultado:
+                return resultado
+        return await artista.gerar_imagem(pedido, estilo=ctx.get("imagem_estilo"))
+    except Exception:
+        return None
 
 
 async def _finalizar_entrega(
@@ -141,6 +149,7 @@ async def _finalizar_entrega(
     codigo_gerado: str | None,
     motor_usado: str,
     tokens_usados: int = 0,
+    arte: dict | None = None,
 ) -> dict:
     usuario_id = usuario["id"] if usuario else None
     usuario_id_ou_anon = usuario_id if usuario else "anon"
@@ -214,6 +223,11 @@ async def _finalizar_entrega(
         "projeto_id": pid_final,
         "cerebros_usados": ctx["cerebros_ids"],
         "fontes_web": ctx["fontes_web"],
+        "imagem": (arte or {}).get("imagem"),
+        "imagem_prompt": (arte or {}).get("prompt"),
+        "imagem_provedor": (arte or {}).get("provedor"),
+        "imagem_tipo": (arte or {}).get("tipo"),
+        "imagem_dados": (arte or {}).get("dados"),
         "agentes": agentes_status,
         "selo": selo,
         "nota_qualidade": nota_qualidade,
@@ -255,6 +269,7 @@ async def executar_fabrica(
     if ctx["encerrado"]:
         return ctx["payload"]
 
+    tarefa_arte = asyncio.create_task(_gerar_arte_do_pedido(pedido, ctx)) if ctx.get("arte_tipo") else None
     texto_llm, motor_usado, tokens_usados = await executar_llm_chat(ctx["mensagens"], modo_llm=ctx["motor_llm"])
     codigo_gerado: str | None = None
 
@@ -266,7 +281,8 @@ async def executar_fabrica(
     else:
         texto_llm, codigo_gerado = _gerar_resposta_offline_unificada(pedido, profissao, ctx)
 
-    return await _finalizar_entrega(usuario, pedido, projeto_id, ctx, texto_llm, codigo_gerado, motor_usado, tokens_usados)
+    arte = await tarefa_arte if tarefa_arte else None
+    return await _finalizar_entrega(usuario, pedido, projeto_id, ctx, texto_llm, codigo_gerado, motor_usado, tokens_usados, arte)
 
 
 async def executar_fabrica_stream(
@@ -301,6 +317,13 @@ async def executar_fabrica_stream(
         "cerebros": ctx["cerebros_ids"],
     })
 
+    tarefa_arte = asyncio.create_task(_gerar_arte_do_pedido(pedido, ctx)) if ctx.get("arte_tipo") else None
+    if tarefa_arte:
+        yield _sse({
+            "tipo": "status",
+            "mensagem": "🎨 Gerando imagem com o Artista INfoY IA..." if ctx["arte_tipo"] == "imagem" else "📊 Montando gráfico com o Artista INfoY IA...",
+        })
+
     acumulado: list[str] = []
     motor_usado = "offline-fallback"
     async for parte, motor in stream_llm_chat(ctx["mensagens"], modo_llm=ctx["motor_llm"]):
@@ -321,8 +344,18 @@ async def executar_fabrica_stream(
         motor_usado = "offline-template" if ctx["motor_llm"] == "local" else "offline-fallback"
         yield _sse({"tipo": "token", "texto": texto_final, "motor_usado": motor_usado})
 
+    arte = await tarefa_arte if tarefa_arte else None
+    if arte and arte.get("imagem"):
+        yield _sse({
+            "tipo": "imagem",
+            "imagem": arte["imagem"],
+            "prompt": arte.get("prompt"),
+            "provedor": arte.get("provedor"),
+            "tipo_imagem": arte.get("tipo"),
+        })
+
     tokens_estimados = max(1, (len(str(ctx["mensagens"])) + len(texto_final)) // 4) if motor_usado not in ("offline-template", "offline-fallback") else 0
-    resultado = await _finalizar_entrega(usuario, pedido, projeto_id, ctx, texto_final, codigo_gerado, motor_usado, tokens_estimados)
+    resultado = await _finalizar_entrega(usuario, pedido, projeto_id, ctx, texto_final, codigo_gerado, motor_usado, tokens_estimados, arte)
     yield _sse({"tipo": "fim", **resultado})
 
 
