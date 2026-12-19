@@ -16,20 +16,36 @@ class Settings:
     PORT_QDRANT: int = int(os.getenv("PORT_QDRANT", "43169"))
     PORT_ADMIN: int = int(os.getenv("PORT_ADMIN", "43183"))
 
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql://infoy:infoy123@127.0.0.1:43153/infoy_db",
-    )
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "infoy_ia_chave_mestra_2026_bitverso_segura")
-    BACKUP_SECRET: str = os.getenv("BACKUP_SECRET", "infoy_backup_aes256_chave_local")
+    _database_url = os.getenv("DATABASE_URL")
+    if _database_url:
+        DATABASE_URL: str = _database_url
+    else:
+        _pg_user = os.getenv("PGUSER", "infoy")
+        _pg_password = os.getenv("PGPASSWORD")
+        _pg_host = os.getenv("PGHOST", "127.0.0.1")
+        _pg_port = os.getenv("PGPORT", "43153")
+        _pg_db = os.getenv("PGDATABASE", "infoy_db")
+        if not _pg_password:
+            raise RuntimeError("Defina DATABASE_URL ou PGPASSWORD no ambiente.")
+        DATABASE_URL: str = f"postgresql://{_pg_user}:{_pg_password}@{_pg_host}:{_pg_port}/{_pg_db}"
+
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "")
+    if not JWT_SECRET:
+        raise RuntimeError("Defina JWT_SECRET no ambiente.")
+    BACKUP_SECRET: str = os.getenv("BACKUP_SECRET", "")
+    if not BACKUP_SECRET:
+        raise RuntimeError("Defina BACKUP_SECRET no ambiente.")
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "gilvan@bitverso.pro")
 
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "ollama")
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
     OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
     OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gemma3:4b")
+    OLLAMA_MODEL_BONSAI: str = os.getenv("OLLAMA_MODEL_BONSAI", "hf.co/prism-ml/Bonsai-27B-gguf:Q1_0")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    PIKA_API_KEY: str = os.getenv("PIKA_API_KEY", "")
+    IMAGE_PROVIDER: str = os.getenv("IMAGE_PROVIDER", "auto")
 
 
 settings = Settings()

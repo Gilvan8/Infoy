@@ -171,7 +171,7 @@ function carregarUsuarios() {
 }
 
 // Segredo JWT para signing de tokens (igual ao Worker)
-const JWT_SECRET = 'teste-secret-infoy-2026';
+const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-insecure-local';
 
 // Hash de senha PBKDF2 (matching the Worker's gerarHashSenha pattern)
 function hashSenha(senha) {

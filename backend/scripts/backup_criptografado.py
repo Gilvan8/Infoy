@@ -30,8 +30,20 @@ def _xor_stream_encrypt(data: bytes, key: bytes) -> bytes:
 
 
 def gerar_backup_criptografado() -> list[Path]:
-    db_url = os.getenv("DATABASE_URL", "postgresql://infoy:infoy123@127.0.0.1:43153/infoy_db")
-    secret = os.getenv("BACKUP_SECRET", "infoy_backup_aes256_chave_local").encode("utf-8")
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        _pg_user = os.getenv("PGUSER", "infoy")
+        _pg_password = os.getenv("PGPASSWORD")
+        _pg_host = os.getenv("PGHOST", "127.0.0.1")
+        _pg_port = os.getenv("PGPORT", "43153")
+        _pg_db = os.getenv("PGDATABASE", "infoy_db")
+        if not _pg_password:
+            raise RuntimeError("Defina DATABASE_URL ou PGPASSWORD no ambiente.")
+        db_url = f"postgresql://{_pg_user}:{_pg_password}@{_pg_host}:{_pg_port}/{_pg_db}"
+    secret_raw = os.getenv("BACKUP_SECRET")
+    if not secret_raw:
+        raise RuntimeError("Defina BACKUP_SECRET no ambiente.")
+    secret = secret_raw.encode("utf-8")
     key = hashlib.pbkdf2_hmac("sha256", secret, b"infoy_ia_salt_2026", 100_000)
 
     snapshot = {"gerado_em": datetime.now().isoformat(), "tabelas": {}}

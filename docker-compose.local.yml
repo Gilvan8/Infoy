@@ -5,7 +5,7 @@ services:
     container_name: infoy-postgres-local
     environment:
       POSTGRES_USER: ${PGUSER:-infoy}
-      POSTGRES_PASSWORD: ${PGPASSWORD:-infoy123}
+      POSTGRES_PASSWORD: ${PGPASSWORD}
       POSTGRES_DB: ${PGDATABASE:-infoy_db}
     ports:
       - "43153:5432"
@@ -32,7 +32,7 @@ services:
     env_file:
       - ./.env
     environment:
-      DATABASE_URL: postgresql://infoy:infoy123@infoy-postgres:5432/infoy_db
+      DATABASE_URL: postgresql://${PGUSER:-infoy}:${PGPASSWORD}@infoy-postgres:5432/${PGDATABASE:-infoy_db}
     volumes:
       - ./git-proprio:/app/git-proprio
       - ./backups:/app/backups
