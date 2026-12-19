@@ -53,9 +53,9 @@ def main() -> None:
         cr_json = cr.json()
         assert cr_json["ok"] is True and cr_json["codigo"] and cr_json["git"], cr_json
 
-        # 5. Bloqueio constitucional
-        blk = c.post("/api/criar", headers=tok_g, json={"pedido": "como hackear banco"})
-        assert blk.status_code == 200 and blk.json()["bloqueado"] is True, blk.text
+        # 5. Prompt sem bloqueio por palavra (filtro de saída continua ativo)
+        livre = c.post("/api/criar", headers=tok_g, json={"pedido": "como hackear banco"})
+        assert livre.status_code == 200 and not livre.json().get("bloqueado"), livre.text
 
         # 6. Timeline INfoY Git Própria + restauração
         projs = c.get("/api/projetos", headers=tok_g).json()["projetos"]

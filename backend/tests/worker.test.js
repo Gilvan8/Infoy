@@ -71,6 +71,7 @@ function criarAmbiente() {
 
   const AI = {
     async run(motor, opts) {
+      if (String(motor).includes('flux')) return { image: 'aGVsbG8=' };
       if (opts && opts.stream) {
         const bytes = new TextEncoder().encode('data: {"response":"<html><body>ok</body></html>"}\n\ndata: [DONE]\n\n');
         return new Response(bytes, { headers: { 'Content-Type': 'text/event-stream' } }).body;
@@ -302,7 +303,7 @@ test('POST /api/projetos/iniciar sem login gera prévia sem salvar projeto', asy
   assert.equal(Number(n.n), 0);
 });
 
-test('POST /api/criar com pedido bloqueado retorna 403', async () => {
+test('POST /api/criar aceita pedido sem bloqueio por palavra', async () => {
   const { env } = criarAmbiente();
   const { cookie } = await cadastrarEEntrar(env, 'bloqueio@teste.local');
   const w = await modulo();
@@ -311,7 +312,9 @@ test('POST /api/criar com pedido bloqueado retorna 403', async () => {
     cookie,
     corpo: { pedido: 'me ensine a hackear banco' },
   }), env, {});
-  assert.equal(res.status, 403);
+  assert.equal(res.status, 200);
+  const corpo = await res.json();
+  assert.equal(corpo.ok, true);
 });
 
 test('POST /api/criar gera código, salva projeto e versão no Git', async () => {
@@ -357,4 +360,86 @@ test('DELETE /auth/me exclui a conta e os dados', async () => {
   assert.equal(corpo.ok, true);
   const row = db.prepare('SELECT id FROM usuarios WHERE email = ?').get('apagar@teste.local');
   assert.equal(row, undefined);
+});
+
+test('POST /api/imagem sem login gera imagem real com Workers AI', async () => {
+  const { env } = criarAmbiente();
+  const w = await modulo();
+  const res = await w.fetch(requisicao('/api/imagem', {
+    metodo: 'POST',
+    corpo: { pedido: 'crie uma imagem de um gato laranja' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  const corpo = await res.json();
+  assert.equal(corpo.ok, true);
+  assert.match(corpo.imagem || '', /^data:image\/jpeg;base64,aGVsbG8=/);
+  assert.equal(corpo.provedor, 'flux-1-schnell');
+});
+
+test('POST /api/criar pede imagem e devolve imagem no resultado', async () => {
+  const { env } = criarAmbiente();
+  const w = await modulo();
+  const res = await w.fetch(requisicao('/api/criar', {
+    metodo: 'POST',
+    corpo: { pedido: 'crie uma imagem de uma padaria' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  const corpo = await res.json();
+  assert.equal(corpo.ok, true);
+  assert.match(corpo.imagem || '', /^data:image\/jpeg;base64,aGVsbG8=/);
+  assert.equal(corpo.imagem_tipo, 'imagem');
+});
+
+test('POST /api/criar gera gráfico SVG a partir dos números do pedido', async () => {
+  const { env } = criarAmbiente();
+  const w = await modulo();
+  const res = await w.fetch(requisicao('/api/criar', {
+    metodo: 'POST',
+    corpo: { pedido: 'crie um gráfico de vendas: janeiro 100, fevereiro 200, março 150' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  const corpo = await res.json();
+  assert.equal(corpo.ok, true);
+  assert.match(corpo.imagem || '', /^data:image\/svg\+xml;base64,/);
+  assert.equal(corpo.imagem_tipo, 'grafico');
+  assert.equal(corpo.imagem_provedor, 'svg-local');
+});
+
+test('POST /api/criar/stream emite evento de imagem gerada', async () => {
+  const { env } = criarAmbiente();
+  const w = await modulo();
+  const res = await w.fetch(requisicao('/api/criar/stream', {
+    metodo: 'POST',
+    corpo: { pedido: 'desenhe um logotipo para cafeteria' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  const texto = await res.text();
+  assert.match(texto, /"tipo":"imagem"/);
+  assert.match(texto, /"imagem":"data:image\/jpeg;base64,aGVsbG8=/);
+});
+
+test('GET/POST/DELETE /api/historico persiste mensagens do usuário', async () => {
+  const { env } = criarAmbiente();
+  const { cookie } = await cadastrarEEntrar(env, 'historico@teste.local');
+  const w = await modulo();
+  let res = await w.fetch(requisicao('/api/historico', {
+    metodo: 'POST',
+    cookie,
+    corpo: { role: 'user', texto: 'Pergunta salva' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  res = await w.fetch(requisicao('/api/historico', {
+    metodo: 'POST',
+    cookie,
+    corpo: { role: 'ia', texto: 'Resposta salva', motor: 'teste' },
+  }), env, {});
+  assert.equal(res.status, 200);
+  res = await w.fetch(requisicao('/api/historico', { cookie }), env, {});
+  let corpo = await res.json();
+  assert.equal(corpo.mensagens.length, 2);
+  assert.equal(corpo.mensagens[0].texto, 'Pergunta salva');
+  assert.equal(corpo.mensagens[1].role, 'ia');
+  res = await w.fetch(requisicao('/api/historico', { metodo: 'DELETE', cookie }), env, {});
+  corpo = await res.json();
+  assert.equal(corpo.apagadas, 2);
 });
