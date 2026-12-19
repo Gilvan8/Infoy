@@ -69,6 +69,17 @@ CREATE TABLE IF NOT EXISTS memorias (
 );
 CREATE INDEX IF NOT EXISTS idx_memorias_usuario ON memorias(usuario_id);
 
+CREATE TABLE IF NOT EXISTS historico_chat (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  usuario_id INTEGER NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  texto TEXT NOT NULL,
+  selo TEXT NOT NULL DEFAULT '',
+  motor TEXT NOT NULL DEFAULT '',
+  criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_chat(usuario_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS transacoes_bvc (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   usuario_id INTEGER NOT NULL,

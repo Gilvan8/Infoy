@@ -93,6 +93,19 @@ CREATE TABLE IF NOT EXISTS memorias (
 
 CREATE INDEX IF NOT EXISTS idx_memorias_usuario_camada ON memorias(usuario_id, camada, criado_em DESC);
 
+-- 5b. Histórico persistente do chat (por usuário)
+CREATE TABLE IF NOT EXISTS historico_chat (
+    id SERIAL PRIMARY KEY,
+    usuario_id INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'user', -- user | ia
+    texto TEXT NOT NULL,
+    selo TEXT NOT NULL DEFAULT '',
+    motor TEXT NOT NULL DEFAULT '',
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_chat(usuario_id, criado_em DESC);
+
 -- 6. Memória do Mundo & Pesquisa Multi-Fonte (Anônima e Compartilhada)
 CREATE TABLE IF NOT EXISTS conhecimento_mundo (
     id SERIAL PRIMARY KEY,
