@@ -8,23 +8,39 @@ from . import config
 DIM_VETOR = 128
 _TOKEN_RE = re.compile(r"[a-zà-ú0-9]{2,}", re.I)
 
+# Pesos da rede neural (embedding local): ajustáveis via .env (EMBED_PESO_*).
+PESO_TOKEN = config.settings.EMBED_PESO_TOKEN
+PESO_TRIGRAMA = config.settings.EMBED_PESO_TRIGRAMA
+PESO_POR_CARACTERE = config.settings.EMBED_PESO_POR_CARACTERE
+
 
 def gerar_embedding_local(texto: str) -> list[float]:
-    """Gera embedding normalizado de 128 dimensões (palavras + trigramas) sem depender de nuvem."""
+    """Gera embedding normalizado de 128 dimensões (palavras + trigramas) sem depender de nuvem.
+
+    Palavras inteiras recebem mais peso que trigramas, e termos mais longos recebem peso extra,
+    para que a memória semântica favoreça correspondências de palavras completas.
+    """
     vec = [0.0] * DIM_VETOR
     t = (texto or "").lower().strip()
     if not t:
         return vec
     tokens = _TOKEN_RE.findall(t)
-    itens = list(tokens)
+    # Palavras inteiras com peso maior
     for tok in tokens:
-        if len(tok) >= 3:
-            itens.extend(tok[i : i + 3] for i in range(len(tok) - 2))
-    for item in itens:
-        h = hashlib.blake2b(item.encode("utf-8"), digest_size=4).digest()
+        peso = PESO_TOKEN + max(0, len(tok) - 3) * PESO_POR_CARACTERE
+        h = hashlib.blake2b(tok.encode("utf-8"), digest_size=4).digest()
         idx = int.from_bytes(h[:2], "big") % DIM_VETOR
         sinal = 1.0 if (h[2] & 1) == 0 else -1.0
-        vec[idx] += sinal
+        vec[idx] += sinal * peso
+    # Trigramas com peso menor (capturam variações morfológicas)
+    for tok in tokens:
+        if len(tok) >= 3:
+            for i in range(len(tok) - 2):
+                tri = tok[i : i + 3]
+                h = hashlib.blake2b(tri.encode("utf-8"), digest_size=4).digest()
+                idx = int.from_bytes(h[:2], "big") % DIM_VETOR
+                sinal = 1.0 if (h[2] & 1) == 0 else -1.0
+                vec[idx] += sinal * PESO_TRIGRAMA
     norma = math.sqrt(sum(v * v for v in vec)) or 1.0
     return [round(v / norma, 6) for v in vec]
 

@@ -352,53 +352,68 @@ def _mensagens_para_openai(mensagens: list[dict]) -> list[dict]:
     return convertidas
 
 
+_OPENAI_COMPAT = {
+    "groq": lambda: (bool(settings.GROQ_API_KEY), "https://api.groq.com/openai/v1", settings.GROQ_API_KEY, settings.GROQ_MODEL),
+    "openai": lambda: (bool(settings.OPENAI_API_KEY), "https://api.openai.com/v1", settings.OPENAI_API_KEY, "gpt-4o-mini"),
+    "meta": lambda: (bool(settings.META_API_KEY), settings.META_API_URL.rstrip("/"), settings.META_API_KEY, settings.META_MODEL),
+}
+
+_ORDEM_FALLBACK_CHAT = ("bonsai", "ollama", "groq", "openai", "meta")
+_ORDEM_FALLBACK_STREAM = ("bonsai", "ollama", "groq", "meta")
+
+
+def _candidatos_llm(provider: str, ordem: tuple[str, ...]) -> list[str]:
+    candidatos: list[str] = []
+    for p in (provider, *ordem):
+        if p and p not in candidatos:
+            candidatos.append(p)
+    return candidatos
+
+
 async def _tentar_provedor(provedor: str, mensagens: list[dict], client: httpx.AsyncClient) -> tuple[str | None, str, int]:
-    """Tenta um provedor específico e devolve (resposta, modelo, tokens) ou (None, '', 0)."""
+    """Tenta um provedor. Retorna (None, '', 0) se indisponível, sem resposta ou com erro."""
     try:
         if provedor in ("ollama", "bonsai"):
-            modelo_ollama = settings.OLLAMA_MODEL_BONSAI if provedor == "bonsai" else settings.OLLAMA_MODEL
+            modelo = settings.OLLAMA_MODEL_BONSAI if provedor == "bonsai" else settings.OLLAMA_MODEL
             r = await client.post(
                 f"{settings.OLLAMA_URL}/api/chat",
-                json={
-                    "model": modelo_ollama,
-                    "messages": mensagens,
-                    "stream": False,
-                    "keep_alive": "15m",
-                },
+                json={"model": modelo, "messages": mensagens, "stream": False, "keep_alive": "15m"},
             )
-            if r.status_code == 200:
-                data = r.json()
-                resp = (data.get("message") or {}).get("content", "").strip()
-                tokens = int(data.get("prompt_eval_count", 0)) + int(data.get("eval_count", 0))
-                if resp:
-                    return resp, f"ollama/{modelo_ollama}", tokens
-        elif provedor == "groq" and settings.GROQ_API_KEY:
-            r = await client.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
-                json={"model": settings.GROQ_MODEL, "messages": _mensagens_para_openai(mensagens), "max_tokens": 4096},
-            )
-            if r.status_code == 200:
-                data = r.json()
-                tokens = int((data.get("usage") or {}).get("total_tokens", 0))
-                conteudo = data["choices"][0]["message"]["content"]
-                if conteudo:
-                    return conteudo, f"groq/{settings.GROQ_MODEL}", tokens
-        elif provedor == "openai" and settings.OPENAI_API_KEY:
-            r = await client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                json={"model": "gpt-4o-mini", "messages": _mensagens_para_openai(mensagens), "max_tokens": 4096},
-            )
-            if r.status_code == 200:
-                data = r.json()
-                tokens = int((data.get("usage") or {}).get("total_tokens", 0))
-                conteudo = data["choices"][0]["message"]["content"]
-                if conteudo:
-                    return conteudo, "openai/gpt-4o-mini", tokens
+            if r.status_code != 200:
+                return None, "", 0
+            data = r.json()
+            resp = ((data.get("message") or {}).get("content") or "").strip()
+            tokens = int(data.get("prompt_eval_count", 0)) + int(data.get("eval_count", 0))
+            return (resp, f"ollama/{modelo}", tokens) if resp else (None, "", 0)
+
+        cfg = _OPENAI_COMPAT.get(provedor)
+        if not cfg:
+            return None, "", 0
+        ativo, base, chave, modelo = cfg()
+        if not ativo:
+            if provedor == "meta":
+                return "⚠️ Meta Muse indisponível: META_API_KEY não configurada no .env.", "meta/erro", 0
+            return None, "", 0
+        r = await client.post(
+            f"{base}/chat/completions",
+            headers={"Authorization": f"Bearer {chave}"},
+            json={"model": modelo, "messages": _mensagens_para_openai(mensagens), "max_tokens": 4096},
+        )
+        if r.status_code != 200:
+            if provedor == "meta":
+                try:
+                    err = r.json()
+                    msg = (err.get("error") or {}).get("message") or r.text
+                except Exception:
+                    msg = r.text
+                return f"⚠️ Meta Muse indisponível: {str(msg).strip()}", f"meta/erro", 0
+            return None, "", 0
+        data = r.json()
+        conteudo = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        tokens = int((data.get("usage") or {}).get("total_tokens", 0))
+        return (conteudo, f"{provedor}/{modelo}", tokens) if conteudo else (None, "", 0)
     except Exception:
         return None, "", 0
-    return None, "", 0
 
 
 async def _executar_llm_chat(mensagens: list[dict], modo_llm: str | None = None) -> tuple[str | None, str, int]:
@@ -407,21 +422,19 @@ async def _executar_llm_chat(mensagens: list[dict], modo_llm: str | None = None)
     if provider == "local":
         return None, "offline-template", 0
 
-    candidatos: list[str] = []
-    def _add(p: str):
-        if p not in candidatos:
-            candidatos.append(p)
-    _add(provider)
-    for p in ("bonsai", "ollama", "groq", "openai"):
-        _add(p)
+    if provider == "meta":
+        try:
+            async with httpx.AsyncClient(timeout=90.0) as client:
+                resp, modelo, tokens = await _tentar_provedor("meta", mensagens, client)
+                if resp:
+                    return resp, modelo, tokens
+        except Exception:
+            pass
+        return None, "offline-fallback", 0
 
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
-            for p in candidatos:
-                if p == "groq" and not settings.GROQ_API_KEY:
-                    continue
-                if p == "openai" and not settings.OPENAI_API_KEY:
-                    continue
+            for p in _candidatos_llm(provider, _ORDEM_FALLBACK_CHAT):
                 resp, modelo, tokens = await _tentar_provedor(p, mensagens, client)
                 if resp:
                     return resp, modelo, tokens
@@ -459,21 +472,9 @@ async def stream_llm_chat(mensagens: list[dict], modo_llm: str | None = None) ->
     if provider == "local":
         return
 
-    candidatos: list[str] = []
-    def _add(p: str):
-        if p not in candidatos:
-            candidatos.append(p)
-    _add(provider)
-    for p in ("bonsai", "ollama", "groq", "openai"):
-        _add(p)
-
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
-            for p in candidatos:
-                if p == "groq" and not settings.GROQ_API_KEY:
-                    continue
-                if p == "openai" and not settings.OPENAI_API_KEY:
-                    continue
+            for p in (["meta"] if provider == "meta" else _candidatos_llm(provider, _ORDEM_FALLBACK_STREAM)):
                 produziu = False
                 try:
                     if p in ("ollama", "bonsai"):
@@ -481,12 +482,7 @@ async def stream_llm_chat(mensagens: list[dict], modo_llm: str | None = None) ->
                         async with client.stream(
                             "POST",
                             f"{settings.OLLAMA_URL}/api/chat",
-                            json={
-                                "model": modelo_ollama,
-                                "messages": mensagens,
-                                "stream": True,
-                                "keep_alive": "15m",
-                            },
+                            json={"model": modelo_ollama, "messages": mensagens, "stream": True, "keep_alive": "15m"},
                         ) as resp:
                             if resp.status_code != 200:
                                 continue
@@ -503,14 +499,29 @@ async def stream_llm_chat(mensagens: list[dict], modo_llm: str | None = None) ->
                                     yield parte, f"ollama/{modelo_ollama}"
                                 if dado.get("done"):
                                     break
-                    elif p == "groq":
+                    elif p in _OPENAI_COMPAT:
+                        ativo, base, chave, modelo = _OPENAI_COMPAT[p]()
+                        if not ativo:
+                            if p == "meta":
+                                yield "⚠️ Meta Muse indisponível: META_API_KEY não configurada no .env.", "meta/erro"
+                                return
+                            continue
                         async with client.stream(
                             "POST",
-                            "https://api.groq.com/openai/v1/chat/completions",
-                            headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
-                            json={"model": settings.GROQ_MODEL, "messages": _mensagens_para_openai(mensagens), "stream": True, "max_tokens": 4096},
+                            f"{base}/chat/completions",
+                            headers={"Authorization": f"Bearer {chave}"},
+                            json={"model": modelo, "messages": _mensagens_para_openai(mensagens), "stream": True, "max_tokens": 4096},
                         ) as resp:
                             if resp.status_code != 200:
+                                if p == "meta":
+                                    try:
+                                        body = await resp.aread()
+                                        err = json.loads(body)
+                                        msg = (err.get("error") or {}).get("message") or body.decode("utf-8", "replace")
+                                    except Exception:
+                                        msg = "erro desconhecido"
+                                    yield f"⚠️ Meta Muse indisponível: {str(msg).strip()}", f"meta/erro"
+                                    return
                                 continue
                             async for linha in resp.aiter_lines():
                                 if not linha.startswith("data: "):
@@ -522,13 +533,18 @@ async def stream_llm_chat(mensagens: list[dict], modo_llm: str | None = None) ->
                                     dado = json.loads(payload)
                                 except Exception:
                                     continue
-                                delta = dado.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                                delta = (((dado.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
                                 if delta:
                                     produziu = True
-                                    yield delta, f"groq/{settings.GROQ_MODEL}"
+                                    yield delta, f"{p}/{modelo}"
+                    else:
+                        continue
                     if produziu:
                         return
                 except Exception:
+                    if p == "meta":
+                        yield "⚠️ Meta Muse indisponível: falha de conexão com a API.", "meta/erro"
+                        return
                     continue
     except Exception:
         return

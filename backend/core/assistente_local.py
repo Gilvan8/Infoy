@@ -43,7 +43,7 @@ def prompt_persona_soberana(nome_assistente: str, modo_local: bool = True) -> st
 
 async def salvar_preferencia_assistente(usuario_id: int, nome_assistente: str, modo_llm: str = "ollama") -> dict:
     nome = normalizar_persona(nome_assistente)
-    modo = modo_llm if modo_llm in ("ollama", "local", "groq", "bonsai") else "ollama"
+    modo = modo_llm if modo_llm in ("ollama", "local", "groq", "bonsai", "openai", "meta") else "ollama"
     assert config.db_pool is not None
     async with config.db_pool.connection() as conn:
         async with conn.cursor() as cur:

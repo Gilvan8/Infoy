@@ -147,6 +147,7 @@ export default function App() {
   }, [profissao]);
   const [assistenteNome, setAssistenteNome] = useState('INfoY IA');
   const [modoLlm, setModoLlm] = useState('ollama');
+  const [metaChaveConfigurada, setMetaChaveConfigurada] = useState(null);
   const [idiomaVoz, setIdiomaVoz] = useState('pt-BR');
   const [generoVoz, setGeneroVoz] = useState('masculina');
   const [velocidadeVoz, setVelocidadeVoz] = useState(1.0);
@@ -279,6 +280,19 @@ export default function App() {
   useEffect(() => {
     carregarPerfil();
     window.__registrarUso?.('/');
+    (async () => {
+      try {
+        const r = await fetch('/health');
+        if (r.ok) {
+          const d = await r.json();
+          setMetaChaveConfigurada(Boolean(d?.llm?.meta_chave_configurada));
+        } else {
+          setMetaChaveConfigurada(false);
+        }
+      } catch {
+        setMetaChaveConfigurada(false);
+      }
+    })();
   }, []);
 
   useEffect(() => {
@@ -975,8 +989,14 @@ export default function App() {
             <option value="ollama">🧠 IA Real Local (Ollama)</option>
             <option value="bonsai">🌲 Bonsai 27B (local, alta qualidade)</option>
             <option value="groq">☁️ Groq (Nuvem)</option>
+            <option value="meta">✨ Meta Muse (Nuvem)</option>
             <option value="local">⚡ Modo Template Offline</option>
           </select>
+          {modoLlm === 'meta' && (
+            <span style={{ fontSize: 11, padding: '4px 8px', borderRadius: 999, background: metaChaveConfigurada ? '#112a1d' : '#2a1111', color: metaChaveConfigurada ? 'var(--ok-texto)' : 'var(--err-texto, #f87171)', border: `1px solid ${metaChaveConfigurada ? '#22c55e55' : '#ef444455'}` }}>
+              {metaChaveConfigurada === null ? '⏳ Verificando chave...' : metaChaveConfigurada ? '✅ META_API_KEY configurada' : '⚠️ META_API_KEY ausente no .env'}
+            </span>
+          )}
           <select className="input-dark" style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }} value={generoVoz} onChange={(e) => setGeneroVoz(e.target.value)}>
             <option value="masculina">🗣️ Voz Masculina</option>
             <option value="feminina">🗣️ Voz Feminina</option>

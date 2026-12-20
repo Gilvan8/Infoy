@@ -190,6 +190,8 @@ async def health():
             "provider": config.settings.LLM_PROVIDER,
             "groq_modelo": config.settings.GROQ_MODEL,
             "groq_chave_configurada": bool(config.settings.GROQ_API_KEY),
+            "meta_modelo": config.settings.META_MODEL,
+            "meta_chave_configurada": bool(config.settings.META_API_KEY),
         },
         "portas": {
             "frontend": config.settings.PORT_FRONTEND,

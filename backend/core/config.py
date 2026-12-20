@@ -44,8 +44,16 @@ class Settings:
     OLLAMA_MODEL_BONSAI: str = os.getenv("OLLAMA_MODEL_BONSAI", "hf.co/prism-ml/Bonsai-27B-gguf:Q1_0")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    META_API_KEY: str = (os.getenv("META_API_KEY", "") or os.getenv("MODEL_API_KEY", "")).strip()
+    META_API_URL: str = os.getenv("META_API_URL", "https://api.meta.ai/v1").strip().rstrip("/")
+    META_MODEL: str = os.getenv("META_MODEL", "muse-spark-1.3").strip()
     PIKA_API_KEY: str = os.getenv("PIKA_API_KEY", "")
     IMAGE_PROVIDER: str = os.getenv("IMAGE_PROVIDER", "auto")
+
+    # Pesos do embedding vetorial local (rede neural semântica). Ajuste via .env.
+    EMBED_PESO_TOKEN: float = float(os.getenv("EMBED_PESO_TOKEN", "2.0"))
+    EMBED_PESO_TRIGRAMA: float = float(os.getenv("EMBED_PESO_TRIGRAMA", "1.0"))
+    EMBED_PESO_POR_CARACTERE: float = float(os.getenv("EMBED_PESO_POR_CARACTERE", "0.1"))
 
 
 settings = Settings()
